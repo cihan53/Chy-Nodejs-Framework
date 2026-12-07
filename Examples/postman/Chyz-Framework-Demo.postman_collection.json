@@ -1,0 +1,879 @@
+{
+  "info": {
+    "name": "Chyz Framework - Yii RBAC & Model CRUD Demo",
+    "description": "Chyz Node.js Framework (ExpressAdapter + Yii RBAC + AuthorRule + Sequelize Model CRUD & Bulk Operations) uçtan uca test koleksiyonu. Collection Runner ile sırayla çalıştırıldığında login tokenlarını otomatik kaydeder ve tüm yetkili/yetkisiz + bulk CRUD senaryolarını doğrular.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3001" },
+    { "key": "adminToken", "value": "" },
+    { "key": "aliToken", "value": "" },
+    { "key": "readerToken", "value": "" },
+    { "key": "createdPostId", "value": "" },
+    { "key": "createdProductId", "value": "" },
+    { "key": "bulkProductIds", "value": "[]" }
+  ],
+  "item": [
+    {
+      "name": "01. Auth & RBAC Login",
+      "item": [
+        {
+          "name": "Get RBAC Hierarchy (Guest)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Contains admin, author, reader roles', () => {",
+                  "  pm.expect(json.roles).to.have.all.keys('admin', 'author', 'reader');",
+                  "});",
+                  "pm.test('Contains isAuthor rule', () => {",
+                  "  pm.expect(json.rules).to.include('isAuthor');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/rbac/hierarchy"
+          }
+        },
+        {
+          "name": "Login as Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Admin login 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('adminToken', json.token);",
+                  "pm.test('Admin has manageProducts and deletePost', () => {",
+                  "  pm.expect(json.user.permissions).to.include('manageProducts');",
+                  "  pm.expect(json.user.permissions).to.include('deletePost');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/rbac/login"
+          }
+        },
+        {
+          "name": "Login as Author (Ali)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Author login 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('aliToken', json.token);",
+                  "pm.test('Ali has createPost and updateOwnPost', () => {",
+                  "  pm.expect(json.user.permissions).to.include('createPost');",
+                  "  pm.expect(json.user.permissions).to.include('updateOwnPost');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"ali\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/rbac/login"
+          }
+        },
+        {
+          "name": "Login as Reader",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Reader login 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('readerToken', json.token);",
+                  "pm.test('Reader has viewPost and viewProducts only', () => {",
+                  "  pm.expect(json.user.permissions).to.include('viewPost');",
+                  "  pm.expect(json.user.permissions).to.include('viewProducts');",
+                  "  pm.expect(json.user.permissions).to.not.include('createPost');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"reader\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/rbac/login"
+          }
+        },
+        {
+          "name": "Get Current User (/api/rbac/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns ali user info', () => {",
+                  "  pm.expect(pm.response.json().user.username).to.eql('ali');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{aliToken}}" }],
+            "url": "{{baseUrl}}/api/rbac/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. RBAC & AccessControl (Yetkili / Yetkisiz)",
+      "item": [
+        {
+          "name": "Guest: List Posts (200 OK + @Middleware Header)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Guest can list posts (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('X-Chyz-Pipeline header exists', () => {",
+                  "  pm.response.to.have.header('X-Chyz-Pipeline', 'ExpressAdapter');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/posts"
+          }
+        },
+        {
+          "name": "Guest: Create Post without Token (401 Unauthorized)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Unauthenticated request rejected with 401', () => pm.response.to.have.status(401));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Unauthorized Post\",\n  \"content\": \"No JWT token\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts"
+          }
+        },
+        {
+          "name": "Reader: Create Post (403 Forbidden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Reader rejected with 403 Forbidden', () => pm.response.to.have.status(403));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{readerToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Reader Post\",\n  \"content\": \"Reader does not have createPost\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts"
+          }
+        },
+        {
+          "name": "Author (Ali): Create Post (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Author creates post (201)', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('createdPostId', json.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{aliToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman ile Oluşturulan Yazı\",\n  \"content\": \"Ali (author) tarafından eklendi.\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts"
+          }
+        },
+        {
+          "name": "Author (Ali): Update Own Post #1 (AuthorRule -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('AuthorRule allows Ali to update own post #1 (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{aliToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Ali Kendi Yazısını Güncelledi\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts/1"
+          }
+        },
+        {
+          "name": "Author (Ali): Update Veli's Post #2 (AuthorRule -> 403 Forbidden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('AuthorRule denies Ali from updating Veli post #2 (403)', () => pm.response.to.have.status(403));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{aliToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Yetkisiz Güncelleme Denemesi\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts/2"
+          }
+        },
+        {
+          "name": "Admin: Update Any Post #2 (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Admin can update any post (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Admin Tarafından Güncellendi\"\n}"
+            },
+            "url": "{{baseUrl}}/api/posts/2"
+          }
+        },
+        {
+          "name": "Admin: Assign 'deletePost' to Ali at Runtime (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Role/Permission assigned (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Ali now has deletePost', () => pm.expect(pm.response.json().permissions).to.include('deletePost'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": 2,\n  \"itemName\": \"deletePost\"\n}"
+            },
+            "url": "{{baseUrl}}/api/rbac/assign"
+          }
+        },
+        {
+          "name": "Author (Ali): Delete Created Post after Assign (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Ali can delete post after assign (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{aliToken}}" }],
+            "url": "{{baseUrl}}/api/posts/{{createdPostId}}"
+          }
+        },
+        {
+          "name": "Admin: Revoke 'deletePost' from Ali (200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Permission revoked (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Ali no longer has deletePost', () => pm.expect(pm.response.json().permissions).to.not.include('deletePost'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": 2,\n  \"itemName\": \"deletePost\"\n}"
+            },
+            "url": "{{baseUrl}}/api/rbac/revoke"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Model CRUD & Bulk Operations (Products)",
+      "item": [
+        {
+          "name": "Reader: SELECT Products (findAndCountAll -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Reader can select products (200)', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Returns rows and count', () => {",
+                  "  pm.expect(json.count).to.be.at.least(2);",
+                  "  pm.expect(json.rows).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{readerToken}}" }],
+            "url": "{{baseUrl}}/api/products?limit=20&offset=0"
+          }
+        },
+        {
+          "name": "Reader: INSERT Product (403 Forbidden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Reader cannot insert products (403)', () => pm.response.to.have.status(403));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{readerToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Product\": {\n    \"name\": \"Yetkisiz Ürün\",\n    \"sku\": \"FORBID-01\",\n    \"price\": 10,\n    \"stock\": 1\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/products"
+          }
+        },
+        {
+          "name": "Admin: Single INSERT (model.load + save -> 201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Product created (201)', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('createdProductId', json.data.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Product\": {\n    \"name\": \"Chyz Fastify Adapter Module\",\n    \"sku\": \"CHYZ-FAST-01\",\n    \"category\": \"adapter\",\n    \"price\": 299.90,\n    \"stock\": 40\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/products"
+          }
+        },
+        {
+          "name": "Admin: SELECT Single Product (findOne -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Single product found (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Matches created SKU', () => pm.expect(pm.response.json().data.sku).to.eql('CHYZ-FAST-01'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/products/{{createdProductId}}"
+          }
+        },
+        {
+          "name": "Admin: UPDATE Product (model.update -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Product updated (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Stock updated to 75', () => pm.expect(pm.response.json().data.stock).to.eql(75));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"Product\": {\n    \"price\": 249.50,\n    \"stock\": 75\n  }\n}"
+            },
+            "url": "{{baseUrl}}/api/products/{{createdProductId}}"
+          }
+        },
+        {
+          "name": "Admin: BULK INSERT Products (model.bulkCreate -> 201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Bulk insert succeeded (201)', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Inserted 3 items', () => pm.expect(json.insertedCount).to.eql(3));",
+                  "const ids = json.data.map(item => item.id);",
+                  "pm.collectionVariables.set('bulkProductIds', JSON.stringify(ids));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    { \"name\": \"Bulk Sensor A\", \"sku\": \"BLK-001\", \"category\": \"iot\", \"price\": 45.0, \"stock\": 100 },\n    { \"name\": \"Bulk Sensor B\", \"sku\": \"BLK-002\", \"category\": \"iot\", \"price\": 65.0, \"stock\": 80 },\n    { \"name\": \"Bulk Gateway C\", \"sku\": \"BLK-003\", \"category\": \"iot\", \"price\": 180.0, \"stock\": 25 }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/products/bulk"
+          }
+        },
+        {
+          "name": "Admin: SELECT Filtered by Category (?category=iot -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Filtered select 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns 3 iot items', () => pm.expect(pm.response.json().count).to.eql(3));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/products?category=iot"
+          }
+        },
+        {
+          "name": "Admin: Single DELETE Product (model.delete -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Single product deleted (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/products/{{createdProductId}}"
+          }
+        },
+        {
+          "name": "Admin: BULK DELETE Products (model.delete where id IN -> 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Bulk delete succeeded (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Deleted 3 items', () => pm.expect(pm.response.json().deletedCount).to.eql(3));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": {{bulkProductIds}}\n}"
+            },
+            "url": "{{baseUrl}}/api/products/bulk"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. ORM Relations & Custom SQL (PostgreSQL / Docker)",
+      "item": [
+        {
+          "name": "Admin: Seed Relational Dataset (Transaction)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Seed succeeded (200)', () => pm.response.to.have.status(200));",
+                  "pm.test('Created 3 products and 2 orders', () => {",
+                  "  pm.expect(pm.response.json().summary.products).to.eql(3);",
+                  "  pm.expect(pm.response.json().summary.orders).to.eql(2);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/seed"
+          }
+        },
+        {
+          "name": "1:1 Relation (Product -> ProductDetail)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('1:1 query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Includes detail object', () => pm.expect(pm.response.json().data[0].detail.manufacturer).to.be.a('string'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/one-to-one"
+          }
+        },
+        {
+          "name": "1:N Relation (Category -> Product[])",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('1:N query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Category has products array', () => pm.expect(pm.response.json().data[0].products.length).to.be.at.least(1));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/one-to-many"
+          }
+        },
+        {
+          "name": "N:1 Relation (Product -> Category)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('N:1 query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Product includes categoryInfo', () => pm.expect(pm.response.json().data[0].categoryInfo.name).to.be.a('string'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/many-to-one"
+          }
+        },
+        {
+          "name": "N:N Relation (Product <-> Tag via ProductTag)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('N:N query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Product includes tags array', () => pm.expect(pm.response.json().data[0].tags.length).to.be.at.least(1));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/many-to-many"
+          }
+        },
+        {
+          "name": "1:1:N Relation (Product -> ProductDetail -> ProductSpec[])",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('1:1:N query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Product -> detail -> specs populated', () => pm.expect(pm.response.json().data[0].detail.specs.length).to.be.at.least(2));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/one-to-one-to-many"
+          }
+        },
+        {
+          "name": "1:N:N Relation (Category -> Product[] -> Tag[])",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('1:N:N query 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Category -> products -> tags populated', () => pm.expect(pm.response.json().data[0].products[0].tags.length).to.be.at.least(1));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/one-to-many-to-many"
+          }
+        },
+        {
+          "name": "N:1:N Relation (OrderItem -> Product -> Tag[] & Product -> Category -> Product[])",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('N:1:N query 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('OrderItem -> Product -> Tag[] populated', () => pm.expect(json.orderItemToProductTags[0].product.tags.length).to.be.at.least(1));",
+                  "pm.test('Product -> Category -> Product[] populated', () => pm.expect(json.productToCategorySiblings[0].categoryInfo.products.length).to.be.at.least(1));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/many-to-one-to-many"
+          }
+        },
+        {
+          "name": "3-Table Pivot (Order + Product + Warehouse via OrderItem)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('3-Table Pivot query 200', () => pm.response.to.have.status(200));",
+                  "const firstItem = pm.response.json().ordersWithPivot[0].items[0];",
+                  "pm.test('Includes Product and Warehouse', () => {",
+                  "  pm.expect(firstItem.product.name).to.be.a('string');",
+                  "  pm.expect(firstItem.warehouse.city).to.be.a('string');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/three-table-pivot"
+          }
+        },
+        {
+          "name": "Custom Raw SQL Query (5-Table JOIN + GROUP BY + HAVING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Custom SQL query 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Returns aggregated Istanbul rows >= 500', () => {",
+                  "  pm.expect(json.count).to.be.at.least(2);",
+                  "  pm.expect(json.rows[0].warehouse_city).to.eql('Istanbul');",
+                  "  pm.expect(json.rows[0].line_total).to.be.at.least(500);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/custom-query?minTotal=500&city=Istanbul"
+          }
+        },
+        {
+          "name": "Transaction Rollback Verification",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Rollback endpoint 200', () => pm.response.to.have.status(200));",
+                  "pm.test('rolledBackCorrectly is true', () => pm.expect(pm.response.json().rolledBackCorrectly).to.eql(true));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/relations/transaction-rollback"
+          }
+        }
+      ]
+    }
+  ]
+}

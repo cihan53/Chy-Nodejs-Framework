@@ -7,6 +7,7 @@
 
 import {HttpHeaderAuth} from "./HttpHeaderAuth";
 import {Response} from "express";
+import BaseChyz from "../../BaseChyz";
 
 export class HttpBearerAuth extends HttpHeaderAuth {
 
@@ -26,7 +27,7 @@ export class HttpBearerAuth extends HttpHeaderAuth {
      * {@inheritdoc}
      */
     public challenge(response: Response):Response {
-        response.set('WWW-Authenticate', `Bearer realm="${this.realm}"`);
+        BaseChyz.adapter.setHeader(response, 'WWW-Authenticate', `Bearer realm="${this.realm}"`);
         return response;
     }
 

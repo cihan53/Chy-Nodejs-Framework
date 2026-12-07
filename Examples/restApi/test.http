@@ -1,15 +1,44 @@
-GET http://localhost:3001/api/item?id=99
+### 1. RBAC Hiyerarşisini Görüntüle (Guest Erişimine Açık)
+GET http://localhost:3001/api/rbac/hierarchy
+Accept: application/json
+
+### 2. Yazıları Listele (v1 ve v2 Çoklu Prefix)
+GET http://localhost:3001/api/posts
 Accept: application/json
 
 ###
-
-GET http://localhost:3001/api/hello
+GET http://localhost:3001/api/v2/posts
 Accept: application/json
-###
 
-GET http://localhost:3001/api/item-secure
-Accept: application/json
-###
+### 3. Kullanıcı Girişi (ali -> 'author' rolü | admin -> 'admin' rolü | reader -> 'reader' rolü)
+POST http://localhost:3001/api/rbac/login
+Content-Type: application/json
 
-GET http://localhost:3001/api/item-secure-2
+{
+  "username": "ali",
+  "password": "password123"
+}
+
+### 4. Mevcut Kullanıcının Rol ve İzinlerini Sorgula
+GET http://localhost:3001/api/rbac/me
+Authorization: Bearer <TOKEN_BURAYA>
 Accept: application/json
+
+### 5. Yeni Yazı Oluştur ('createPost' izni gerekir: author veya admin)
+POST http://localhost:3001/api/posts
+Authorization: Bearer <TOKEN_BURAYA>
+Content-Type: application/json
+
+{
+  "title": "Yii RBAC & Chyz",
+  "content": "AuthorRule ve AccessControl testi"
+}
+
+### 6. Yazı Güncelle (Post #1 Ali'ye ait -> Ali güncelleyebilir; Post #2 Veli'ye ait -> Ali 403 alır, Admin güncelleyebilir)
+PUT http://localhost:3001/api/posts/1
+Authorization: Bearer <TOKEN_BURAYA>
+Content-Type: application/json
+
+{
+  "title": "Güncellenmiş Başlık"
+}

@@ -1,25 +1,24 @@
 /*
- * Copyright (c) 2021. Chy Bilgisayar Bilisim
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
  * Author: Cihan Ozturk
  * E-mail: cihan@chy.com.tr
  * Github:https://github.com/cihan53/
  */
 
-import {DataTypes, Model, ModelManager, Relation} from "../base";
+import { DataTypes, Model, ModelManager, Relation } from "../base";
 
 export class AuthItemClass extends Model {
     [x: string]: any;
 
     tableName() {
-        return 'auth_item';
+        return "auth_item";
     }
 
     attributes() {
         return {
-            // Model attributes are defined here
             name: {
                 type: DataTypes.STRING,
-                primaryKey:true,
+                primaryKey: true,
                 allowNull: false
             },
             type: {
@@ -28,30 +27,28 @@ export class AuthItemClass extends Model {
             },
             description: {
                 type: DataTypes.STRING,
-                allowNull: false
+                allowNull: true
             },
             rule_name: {
                 type: DataTypes.STRING,
-                allowNull: false
+                allowNull: true
             }
-
-        }
+        };
     }
 
     init() {
         super.init();
-        this.model().removeAttribute('id')
+        this.model().removeAttribute("id");
     }
 
     relations(): Relation[] {
+        if (!ModelManager.AuthAssignment) return [];
         return [
             {
                 type: "hasOne",
                 foreignKey: "item_name",
                 model: ModelManager.AuthAssignment.model()
             }
-        ]
+        ];
     }
-
 }
-

@@ -7,7 +7,8 @@
     "build": "node ./scripts/bump-version.js",
     "build:raw": "rm -rf ./dist && npx tsc -p tsconfig.json && cp -r ./src/log ./dist/log && cp ./src/package.json ./dist/package.json && cp ./src/README.md ./dist/README.md",
     "publish:dist": "npm run build && npm publish ./dist --access public",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "demo": "ts-node Examples/index.ts",
+    "test": "ts-node Examples/verify-demo.ts",
     "postversion": "git push && git push --tags"
   },
   "resolutions": {
@@ -52,5 +53,5 @@
     "ts-node": "^10.9.1",
     "typescript": "^5.0.4"
   },
-  "version": "2.0.2-rc.4"
+  "version": "3.0.0"
 }

@@ -1,182 +1,193 @@
 /*
- * Copyright (c) 2021. Chy Bilgisayar Bilisim
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
  * Author: Cihan Ozturk
  * E-mail: cihan@chy.com.tr
  * Github:https://github.com/cihan53/
  */
-import {WebUser} from "../web/WebUser";
-import {Component} from "../base";
-import {InvalidConfigException} from "../base";
-import {Request} from "express";
-import {Utils} from "../requiments/Utils";
-
+import { WebUser } from "../web/WebUser";
+import { ActionFilter, Component, InvalidConfigException } from "../base";
+import { Request, Response } from "express";
+import { Utils } from "../requiments/Utils";
+import BaseChyz from "../BaseChyz";
 
 export class AccessRule extends Component {
 
     /**
-     * @var allow whether this is an 'allow' rule or 'deny' rule.
+     * @var boolean whether this is an 'allow' rule or 'deny' rule.
      */
-    public allow: any;
+    public allow: boolean = true;
+
     /**
-     * @var array list of action IDs that this rule applies to. The comparison is case-sensitive.
+     * @var string[] list of action IDs or method names that this rule applies to.
      * If not set or empty, it means this rule applies to all actions.
      */
-    public actions: any;
+    public actions: string[] = [];
 
     /**
-     *  @var array list of the controller IDs that this rule applies to.
+     * Backward-compatible alias in case config specifies `action` instead of `actions`.
      */
-    public controllers: any;
+    public action?: string[];
 
     /**
+     * @var string[] list of the controller IDs that this rule applies to.
+     */
+    public controllers: string[] = [];
+
+    /**
+     * @var string[] list of roles that this rule applies to.
      * - `?`: matches a guest user (not authenticated yet)
      * - `@`: matches an authenticated user
      */
-
-    public roles: any;
-
-    /**
-     * @var array list of RBAC (Role-Based Access Control) permissions that this rules applies to.
-     */
-    public permissions: any;
+    public roles: string[] = [];
 
     /**
-     * @var array|Closure parameters to pass to the [[User::can()]] function for evaluating
-     * user permissions in [[$roles]].
-     *
-     * If this is an array, it will be passed directly to [[User::can()]]. For example for passing an
-     * ID from the current request, you may use the following:
-     *
-     * ```php
-     * ['postId' => Yii::$app->request->get('id')]
-     * ```
-     *
-     * You may also specify a closure that returns an array. This can be used to
-     * evaluate the array values only if they are needed, for example when a model needs to be
-     * loaded like in the following code:
-     *
-     * ```php
-     * 'rules' => [
-     *     [
-     *         'allow' => true,
-     *         'actions' => ['update'],
-     *         'roles' => ['updatePost'],
-     *         'roleParams' => function($rule) {
-     *             return ['post' => Post::findOne(Yii::$app->request->get('id'))];
-     *         },
-     *     ],
-     * ],
-     * ```
-     *
-     * A reference to the [[AccessRule]] instance will be passed to the closure as the first parameter.
-     *
-     * @see roles
-     * @since 2.0.12
+     * @var string[] list of RBAC permissions that this rule applies to.
      */
-    public roleParams: any = [];
-
+    public permissions: string[] = [];
 
     /**
-     * @var array list of user IP addresses that this rule applies to. An IP address
-     * can contain the wildcard `*` at the end so that it matches IP addresses with the same prefix.
-     * For example, '192.168.*' matches all IP addresses in the segment '192.168.'.
-     * It may also contain a pattern/mask like '172.16.0.0/12' which would match all IPs from the
-     * 20-bit private network block in RFC1918.
-     * If not set or empty, it means this rule applies to all IP addresses.
+     * @var Record<string, any> | ((rule: AccessRule, request: Request, action: any) => any)
+     * Parameters to pass to the `WebUser.can()` function for evaluating user permissions.
      */
-    public ips: any;
+    public roleParams: any = {};
 
+    /**
+     * @var string[] list of user IP addresses that this rule applies to.
+     */
+    public ips: string[] = [];
 
-    public async allows(action: any, user: WebUser, request: Request) {
+    /**
+     * @var string[] list of request methods (e.g. ['GET', 'POST']) that this rule applies to.
+     */
+    public verbs: string[] = [];
+
+    /**
+     * @var ((rule: AccessRule, action: any, request: Request) => Promise<boolean> | boolean) | null
+     * Custom callback to determine if this rule should be applied.
+     */
+    public matchCallback: ((rule: AccessRule, action: any, request: Request) => Promise<boolean> | boolean) | null = null;
+
+    /**
+     * @var ((rule: AccessRule, action: any, request: Request, response: Response) => any) | null
+     * Custom callback invoked when this specific rule denies access.
+     */
+    public denyCallback: ((rule: AccessRule, action: any, request: Request, response: Response) => any) | null = null;
+
+    public async allows(action: any, user: WebUser, request: Request): Promise<boolean | null> {
         if (
-            this.matchAction(action)
-            && await this.matchRole(user)
+            this.matchAction(action) &&
+            await this.matchRole(user, request, action) &&
+            this.matchIP(this.extractUserIp(request)) &&
+            this.matchVerb(BaseChyz.adapter.getMethod(request)) &&
+            this.matchController(action?.controller) &&
+            await this.matchCustom(action, request)
         ) {
-            return this.allow
+            return this.allow ? true : false;
         }
-        //     if (this.matchAction($action)
-        //         && this.matchRole($user)
-        // && this.matchIP($request->getUserIP())
-        // && this.matchVerb($request->getMethod())
-        // && this.matchController($action->controller)
-        // && this.matchCustom($action)
-        // ) {
-        //     return $this->allow ? true : false;
-        // }
 
         return null;
     }
 
-    /**
-     * @param action $action the action
-     * @return bool whether the rule applies to the action
-     */
-    protected matchAction(action: any) {
-        return Utils.isEmpty(this.actions) || this.actions.includes(action.id);
+    protected extractUserIp(request: Request): string {
+        return BaseChyz.adapter.getIp(request);
     }
 
-    /**
-     * @param controller $controller the controller
-     * @return bool whether the rule applies to the controller
-     */
-    protected matchController(controller: any) {
-        //     if (empty($this->controllers)) {
-        //         return true;
-        //     }
-        //
-        //     $id = $controller->getUniqueId();
-        //     foreach ($this->controllers as $pattern) {
-        //     if (StringHelper::matchWildcard($pattern, $id)) {
-        //         return true;
-        //     }
-        // }
-
+    protected matchAction(action: any): boolean {
+        const actionList = !Utils.isEmpty(this.actions) ? this.actions : (this.action || []);
+        if (Utils.isEmpty(actionList)) {
+            return true;
+        }
+        for (const pattern of actionList) {
+            if (ActionFilter.matchesActionPattern(action, pattern)) {
+                return true;
+            }
+        }
         return false;
     }
 
-    protected async matchRole(user: WebUser) {
-        let items = Utils.isEmpty(this.roles) ? [] : this.roles;
-
-        if (!Utils.isEmpty(this.permissions)) {
-            items = Utils.merge(items, this.permissions);
+    protected matchController(controller: any): boolean {
+        if (Utils.isEmpty(this.controllers)) {
+            return true;
         }
+        if (!controller || !controller.id) {
+            return false;
+        }
+        for (const pattern of this.controllers) {
+            if (pattern === controller.id || Utils.matchWildcard(pattern, controller.id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected matchIP(ip: string): boolean {
+        if (Utils.isEmpty(this.ips)) {
+            return true;
+        }
+        for (const ruleIp of this.ips) {
+            if (ruleIp === "*" || ruleIp === ip || Utils.matchWildcard(ruleIp, ip)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected matchVerb(verb: string): boolean {
+        if (Utils.isEmpty(this.verbs)) {
+            return true;
+        }
+        const upperVerb = String(verb || "").toUpperCase();
+        return this.verbs.some((v: string) => String(v).toUpperCase() === upperVerb);
+    }
+
+    protected async matchCustom(action: any, request: Request): Promise<boolean> {
+        if (typeof this.matchCallback !== "function") {
+            return true;
+        }
+        return Boolean(await this.matchCallback.call(this, this, action, request));
+    }
+
+    protected async matchRole(user: WebUser, request: Request, action: any): Promise<boolean> {
+        const roleList = Array.isArray(this.roles) ? this.roles : [];
+        const permList = Array.isArray(this.permissions) ? this.permissions : [];
+        const items = [...roleList, ...permList];
 
         if (Utils.isEmpty(items)) {
             return true;
         }
 
-
         if (!user) {
-            throw new InvalidConfigException('The user application component must be available to specify roles in AccessRule.');
+            throw new InvalidConfigException("The user application component must be available to specify roles in AccessRule.");
         }
 
-        // @ts-ignore
-        let roleParams: any = [];
-        for (const itemsKey in items) {
-            let item = items[itemsKey];
-            if (item === '?') {
+        let evaluatedParams: any = undefined;
+
+        for (const item of items) {
+            if (item === "?") {
                 if (user.getIsGuest()) {
                     return true;
                 }
-            } else if (item === '@') {
+            } else if (item === "@") {
                 if (!user.getIsGuest()) {
                     return true;
                 }
             } else {
-                //role-params
-                if (!Utils.isEmpty(this.roleParams)) {
-                    roleParams = !Utils.isArray(this.roleParams) ? this.roleParams.apply(this) : this.roleParams;
+                if (evaluatedParams === undefined) {
+                    if (typeof this.roleParams === "function") {
+                        evaluatedParams = await this.roleParams.call(this, this, request, action);
+                    } else if (!Utils.isEmpty(this.roleParams)) {
+                        evaluatedParams = this.roleParams;
+                    } else {
+                        evaluatedParams = {};
+                    }
                 }
 
-                if (await user.can(item, this.roleParams)) {
+                if (await user.can(item, evaluatedParams)) {
                     return true;
                 }
             }
         }
 
-
         return false;
     }
-
-
 }

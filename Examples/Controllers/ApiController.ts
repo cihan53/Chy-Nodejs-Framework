@@ -1,174 +1,127 @@
 /*
- *
- * Copyright (c) 2021-2021.. Chy Bilgisayar Bilisim
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
  * Author: Cihan Ozturk
- *  E-mail: cihan@chy.com.tr
- *  Github:https://github.com/cihan53/
- *
+ * E-mail: cihan@chy.com.tr
+ * Github:https://github.com/cihan53/
  */
 
-import {BaseChyz, controller, CWebController, ForbiddenHttpException, get, ModelManager, post, Request, Response, ValidationHttpException, Utils, AccessControl, JwtHttpBearerAuth} from "../../src/index";
-import {User} from "../Models/User";
-import {AuthManager} from "../../src/rbac/AuthManager";
-// import {AuthManager} from "../../src/rbac/AuthManager"
+import {
+    AccessControl,
+    AuthManager,
+    BaseChyz,
+    controller,
+    CWebController,
+    ForbiddenHttpException,
+    get,
+    JwtHttpBearerAuth,
+    post,
+    Request,
+    Response,
+    Utils
+} from "../../src/index";
+import { User } from "../Models/User";
 
-const bcrypt = require('bcrypt');
-const JsonWebToken = require("jsonwebtoken");
 @controller("/api")
 export class ApiController extends CWebController {
 
-    public myCheck(token: any) {
-        console.log("myyyyyyyyyyyyyyyyyyyyy")
-    }
-
     public behaviors(): any[] {
-        return [{
-            'authenticator': {
-                "class": JwtHttpBearerAuth,
-                "except": ["auth/login",'stock','/item']
-                // "auth": this.myCheck
-            },
-            // 'access': {
-            //     'class': AccessControl,
-            //     // 'only': ['hello' ],
-            //     'rules': [
-            //         {
-            //             'allow':true,
-            //             'action':["auth/login",'stock'],
-            //             'roles':["?"]
-            //         },
-            //         {
-            //             'allow': true,
-            //             'actions': ['hello'  ],
-            //             'roles': ['manager'],
-            //         }
-            //     ]
-            // }
-        }]
+        return [
+            {
+                authenticator: {
+                    class: JwtHttpBearerAuth,
+                    except: ["auth/login", "stock", "item", "index"]
+                },
+                access: {
+                    class: AccessControl,
+                    rules: [
+                        {
+                            allow: true,
+                            actions: ["auth/login", "stock", "item", "index"],
+                            roles: ["?", "@"]
+                        },
+                        {
+                            allow: true,
+                            actions: ["ItemSecure", "ItemSecure2"],
+                            roles: ["@"]
+                        },
+                        {
+                            allow: true,
+                            actions: ["OrderList"],
+                            roles: ["admin"]
+                        }
+                    ]
+                }
+            }
+        ];
     }
 
     @get("/")
-    Index(req: Request, res: Response) {
-        // BaseChyz.info(Util.format("Serial Found [user_id %s] [serial %s]", req?.identity.id ))
-
-        BaseChyz.info("Site Controller Burası")
-        return res.json({message: "index sayfası"})
+    Index(_req: Request, res: Response) {
+        BaseChyz.info("Site Controller Index");
+        return res.json({ message: "index sayfası" });
     }
 
     @get("/item")
-    Item(req: Request, res: Response) {
-        // BaseChyz.info(Util.format("Serial Found [user_id %s] [serial %s]", req?.identity.id ))
-
-        BaseChyz.info("Item Controller Burası");
-        return res.json({message: "Item sayfası"});
+    Item(_req: Request, res: Response) {
+        BaseChyz.info("Item Controller");
+        return res.json({ message: "Item sayfası" });
     }
+
     @get("/item-secure")
-    ItemSecure(req: Request, res: Response) {
-        // BaseChyz.info(Util.format("Serial Found [user_id %s] [serial %s]", req?.identity.id ))
-
-        BaseChyz.info("Item Secure Controller Burası");
-        return res.json({message: "Secure Item sayfası"});
+    ItemSecure(_req: Request, res: Response) {
+        BaseChyz.info("Item Secure Controller");
+        return res.json({ message: "Secure Item sayfası" });
     }
-    @get("item-secure-2")
-    ItemSecure2(req: Request, res: Response) {
-        // BaseChyz.info(Util.format("Serial Found [user_id %s] [serial %s]", req?.identity.id ))
 
-        BaseChyz.info("Item ItemSecure2 Controller Burası");
-        return res.json({message: "ItemSecure2 Item sayfası"});
+    @get("item-secure-2")
+    ItemSecure2(_req: Request, res: Response) {
+        BaseChyz.info("ItemSecure2 Controller");
+        return res.json({ message: "ItemSecure2 Item sayfası" });
     }
 
     @get("hello")
-    async OrderList(req: Request, res: Response) {
-        // BaseChyz.info(Util.format("Serial Found [user_id %s] [serial %s]", req?.identity.id ))
-
-        let orders = await ModelManager.Orders.findAll();
-        BaseChyz.info("order/list")
-        return res.json(orders)
+    async OrderList(_req: Request, res: Response) {
+        BaseChyz.info("order/list");
+        return res.json([
+            { id: 101, customer: "Chy Bilişim", total: 1250.0 },
+            { id: 102, customer: "Antigravity Tech", total: 3400.0 }
+        ]);
     }
 
     @get("stock")
-    async StockList(req: Request, res: Response) {
-
-        let stocks = await ModelManager.Stocks.findAll({
-            limit:20,
-            where:{
-                den:1
-            }
-        });
-        BaseChyz.info("order/list")
-        return res.json(stocks)
+    async StockList(_req: Request, res: Response) {
+        return res.json([
+            { id: 1, sku: "CHYZ-01", stock: 45 },
+            { id: 2, sku: "CHYZ-02", stock: 12 }
+        ]);
     }
 
     @post("auth/login")
     async login(req: Request, res: Response) {
-        let UserModel: User = new User();
-        let token
-        let username = req.body.username;
-        let password = req.body.password;
-        let user = await UserModel.findOne({where: {username: username}})
-        if (user) {
-            BaseChyz.debug("Db found user", username)
-            const match = await bcrypt.compare(password, user.password);
-            if (match) {
-                BaseChyz.debug("Db user verify", username)
-                //login
-                let xForwardedFor: string = (req.headers['x-forwarded-for'] || '').toString().replace(/:\d+$/, '');
-                let ip = xForwardedFor || req.socket.remoteAddress;
-                let source: string = req.headers['user-agent'] || '';
-                if (req.headers['x-ucbrowser-ua']) {  //special case of UC Browser
-                    source = req.headers['x-ucbrowser-ua'].toString();
-                }
+        const username = req.body?.username;
+        const password = req.body?.password;
+        const user = User.findByUsername(username);
 
-                // let permission = await ModelManager.UserPermission.findOne({where: {id: user.permissions_id}})
-                // let AuthAssignment = await ModelManager.AuthAssignment.findOne({where: {user_id: user.id.toString()}, attributes: ["item_name"]})
-                // let AuthItems = await BaseChyz.getComponent("authManager").getRolesByUser(user.id.toString());
-                let AuthManager: AuthManager = await BaseChyz.getComponent("authManager")
-                let userPermissions = await AuthManager.getPermissionsByUser(user.id)
-                let RolesByUser = await AuthManager.getRolesByUser(user.id);
-                // RolesByUser["permission"] = userPermissions
+        if (user && user.password === password) {
+            const authManager: AuthManager = BaseChyz.getComponent("authManager");
+            const userPermissions = await authManager.getPermissionsByUser(user.id);
+            const rolesByUser = await authManager.getRolesByUser(user.id);
 
-
-                let expired = null;
-
-                if (Utils.isEmpty(RolesByUser)) {
-                    let error: any = new ForbiddenHttpException(BaseChyz.t('You are not allowed to perform this action.'))
-                    res.status(500).json(error.toJSON())
-                    return;
-                }
-
-
-                token = await JsonWebToken.sign({
-                    user: user.id,
-                    ip: ip,
-                    agent: source,
-                    role: Object.keys(RolesByUser),
-                    permissions: Object.keys(userPermissions),
-                    // AuthAssignment: AuthAssignment,
-                    platform: Object.keys(RolesByUser)[0].toLowerCase() || "guest"
-                }, user.authkey, expired);
-
-                // BaseChyz.debug("Db user create access token", username, "expiresIn", "1h")
-                return res.json({
-                    token: token,
-                    // userPermissions,
-                    // RolesByUser
-                })
-            } else {
-                let error: any = new ForbiddenHttpException(BaseChyz.t('You are not allowed to perform this action.'))
-                res.status(500).json(error.toJSON())
+            if (Utils.isEmpty(rolesByUser)) {
+                throw new ForbiddenHttpException(BaseChyz.t("You are not allowed to perform this action."));
             }
-        } else {
-            let error: any = new ForbiddenHttpException(BaseChyz.t('You are not allowed to perform this action.'))
-            res.status(500).json(error.toJSON())
+
+            const token = User.issueToken(user, {
+                role: Object.keys(rolesByUser),
+                permissions: Object.keys(userPermissions),
+                platform: Object.keys(rolesByUser)[0]?.toLowerCase() || "guest"
+            });
+
+            return res.json({ token });
         }
 
-
-    }
-
-
-    error(req: Request, res: Response) {
-        BaseChyz.info("Error Sayfası")
-        return res.send("Post Controller")
+        throw new ForbiddenHttpException(BaseChyz.t("You are not allowed to perform this action."));
     }
 }
 
+export default ApiController;

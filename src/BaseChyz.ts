@@ -1,146 +1,111 @@
-/**
- * https server
+/*
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
+ * Author: Cihan Ozturk
+ * E-mail: cihan@chy.com.tr
+ * Github:https://github.com/cihan53/
  */
-import express, {NextFunction, Request, Response} from "express";
-import {createServer as httpsCreate} from "https";
-import {createServer as httpCreate} from "http";
 
-/**
- * Freamwork
- */
-import {BaseError, CEvents, CWebController, InvalidConfigException, Logs, ModelManager} from "./base";
-import {Utils} from "./requiments/Utils";
+import { NextFunction, Request, Response } from "express";
+import fs = require("fs");
+import path = require("path");
+import ip from "ip";
+import validate from "validate.js";
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+import relative from "dayjs/plugin/relativeTime";
 import calendar from "dayjs/plugin/calendar";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import isTomorrow from "dayjs/plugin/isTomorrow";
-import {RouteDefinition} from "./model/RouteDefinition";
-import bodyParser = require('body-parser');
-import fs = require("fs");
 
+import { BaseError, CEvents, CWebController, InvalidConfigException, Logs, ModelManager } from "./base";
+import { Utils } from "./requiments/Utils";
+import { RouteDefinition } from "./model/RouteDefinition";
+import { ControllerDecoratorParams } from "./decorator/enums/ControllerDecoratorParams";
+import { ExpressAdapter, IHttpAdapter } from "./http";
 
-// const http_request = require('debug')('http:request')
-// const http_request_body = http_request.extend('body')
-// const http_request_headers = http_request.extend('headers')
-import compression from 'compression';
+const EventEmitter = require("events").EventEmitter;
+const em = new EventEmitter();
 
-// const fs = require('fs');
-
-
-import ip from 'ip';
-import cors from 'cors';
-
-import methodOverride from 'method-override';
-const Server = express();
-const emitter = require('events').EventEmitter;
-const em = new emitter();
-
-/**
- * set request id
- */
-Object.defineProperty(Server.request, 'reqId', {
-    configurable: true,
-    enumerable: true,
-    writable: true
-})
-Object.defineProperty(Server.request, 'user', {
-    configurable: true,
-    enumerable: true,
-    writable: true
-})
-Object.defineProperty(Server.request, 'identity', {
-    configurable: true,
-    enumerable: true,
-    writable: true
-})
-
-
-import validate from 'validate.js';
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import relative from 'dayjs/plugin/relativeTime';
-
-dayjs.extend(utc)
-dayjs.extend(relative)
+dayjs.extend(utc);
+dayjs.extend(relative);
 dayjs.extend(isTomorrow);
 dayjs.extend(calendar);
 dayjs.extend(weekOfYear);
 
-/**
- * Use
- *  selectedBox: {
- *     array: {
- *        id: {
- *          numericality: {
- *            onlyInteger: true,
- *            greaterThan: 0
- *          }
- *       }
- *      }
- *    },
- * @param arrayItems
- * @param itemConstraints
- */
-
-
 validate.validators.array = (arrayItems: any, itemConstraints: any) => {
-    if (!Utils.isArray(arrayItems)) return {errors: [{error: 'in not array'}]};
+    if (!Utils.isArray(arrayItems)) return { errors: [{ error: "is not array" }] };
     const arrayItemErrors = arrayItems.reduce((errors: any, item: any, index: any) => {
         const error = validate(item, itemConstraints);
-        if (error) errors[index] = {error: error};
+        if (error) errors[index] = { error: error };
         return errors;
     }, {});
 
-    return Utils.isEmpty(arrayItemErrors) ? null : {errors: arrayItemErrors};
+    return Utils.isEmpty(arrayItemErrors) ? null : { errors: arrayItemErrors };
 };
+
 validate.validators.tokenString = (items: any, itemConstraints: any) => {
-    let arrayItems = items.split(",");
+    const arrayItems = String(items || "").split(",");
     const arrayItemErrors = arrayItems.reduce((errors: any, item: any, index: any) => {
         const error = validate(item, itemConstraints);
-        if (error) errors[index] = {error: error};
+        if (error) errors[index] = { error: error };
         return errors;
     }, {});
 
-    return Utils.isEmpty(arrayItemErrors) ? null : {errors: arrayItemErrors};
+    return Utils.isEmpty(arrayItemErrors) ? null : { errors: arrayItemErrors };
 };
-
 
 validate.extend(validate.validators.datetime, {
-    // The value is guaranteed not to be null or undefined but otherwise it
-    // could be anything.
-    parse: function (value: any, options: any) {
+    parse: function (value: any, _options: any) {
         return +dayjs().utc(value);
     },
-    // Input is a unix timestamp
     format: function (value: any, options: any) {
         const format = options.dateOnly ? "YYYY-MM-DD" : "YYYY-MM-DD hh:mm:ss";
         return dayjs().utc(value).format(format);
     }
 });
 
-interface BaseChyzConfig {
-    port: string;
-    logs: string;
-    components: string;
-    staticFilePath?: string
+export interface BaseChyzConfig {
+    port?: number | string;
+    logs?: Logs;
+    components?: Record<string, any>;
+    middlewares?: Record<string, any>;
+    controllerpath?: string;
+    staticFilePath?: string;
+    adapter?: IHttpAdapter;
+    ssl?: any;
+    autoLoadModels?: boolean;
 }
 
+const defaultAdapter = new ExpressAdapter();
 
 export default class BaseChyz {
-    private config: BaseChyzConfig | any;
+    private config: BaseChyzConfig | any = {};
     static httpServer: any;
-    static propvider: any = Server
+    static adapter: IHttpAdapter = defaultAdapter;
+    static propvider: any = defaultAdapter.getNativeApp();
     private _port: number = 3001;
     static db: any;
     static date: any = dayjs;
     static routes: any;
     static logs: Logs = new Logs();
     private static _validate: any = validate;
-    private _controllerpath: string = "Controllers"
-    private static controllers: Array<CWebController> = []
-    public static components: any = {}
-    public static middlewares: any = {}
-    private static _EventEmitter: any = em
+    private _controllerpath: string = "Controllers";
+    private static controllers: Array<CWebController> = [];
+    public static components: Record<string, any> = {};
+    public static middlewares: Record<string, any> = {};
+    private static _EventEmitter: any = em;
 
+    /**
+     * Sets the active HTTP server adapter (e.g., ExpressAdapter or FastifyAdapter).
+     */
+    public static setAdapter(adapter: IHttpAdapter): void {
+        BaseChyz.adapter = adapter;
+        BaseChyz.propvider = adapter.getNativeApp();
+    }
+
+    public static get provider(): any {
+        return BaseChyz.propvider;
+    }
 
     static get EventEmitter(): any {
         return this._EventEmitter;
@@ -158,61 +123,36 @@ export default class BaseChyz {
         this._controllerpath = value;
     }
 
-    /**
-     *
-     */
     async init() {
-
-        /**
-         * server port setting
-         */
-        if (this.config.hasOwnProperty("port"))
-            this.port = this.config.port;
-
-        /**
-         * controller path
-         */
-        if (this.config.controllerpath) {
-            this.controllerpath = this.config.controllerpath
+        if (Object.prototype.hasOwnProperty.call(this.config, "port") && this.config.port !== undefined) {
+            this.port = Number(this.config.port);
         }
 
+        if (this.config.controllerpath) {
+            this.controllerpath = this.config.controllerpath;
+        }
 
-        /**
-         * Model Register
-         */
+        if (this.config.autoLoadModels !== false) {
+            this.loadModels();
+        }
 
-        this.loadModels();
+        this.middleware();
 
-        /**
-         * Express Server
-         */
-        this.middleware()
-
-        /**
-         * Load Controller
-         */
         await this.loadController();
 
-
+        BaseChyz.adapter.registerErrorHandlers(
+            this.errorResponder.bind(this),
+            this.errorHandler.bind(this)
+        );
     }
 
-    /**
-     * Listen port number
-     * Server port number get
-     */
     get port(): number {
         return this._port;
     }
 
-    /**
-     * Listen port number
-     * Server port number setting
-     * @param value
-     */
     set port(value: number) {
         this._port = value;
     }
-
 
     static get validate(): any {
         return this._validate;
@@ -222,402 +162,368 @@ export default class BaseChyz {
         this._validate = value;
     }
 
-    async app(config: any = {}): Promise<BaseChyz> {
+    async app(config: BaseChyzConfig | any = {}): Promise<BaseChyz> {
+        BaseChyz.EventEmitter.emit(CEvents.ON_INIT_BEFORE, this, config);
 
-        BaseChyz.EventEmitter.emit(CEvents.ON_INIT_BEFORE, this, config)
-
-        /**
-         * Config set
-         */
         this.config = config;
 
+        if (config.adapter) {
+            BaseChyz.setAdapter(config.adapter);
+        } else {
+            // Reset to a clean ExpressAdapter instance on new app() bootstrap
+            BaseChyz.setAdapter(new ExpressAdapter());
+        }
 
-        /**
-         * log setting
-         */
+        BaseChyz.controllers = [];
+        BaseChyz.components = {};
+        BaseChyz.middlewares = {};
+
         if (this.config.logs instanceof Logs) {
             BaseChyz.logs = this.config.logs;
-        } else if (!this.config.hasOwnProperty('logs')) {
+        } else if (!Object.prototype.hasOwnProperty.call(this.config, "logs")) {
             BaseChyz.logs = new Logs();
         }
 
+        const rawComponents = Utils.findKeyValue(config, "components");
+        if (rawComponents) {
+            const components = { ...rawComponents };
 
-        let components = Utils.findKeyValue(config, "components")
-        if (components) {
-
-            /**
-             * first initial database component
-             */
             if (components.db) {
-                let comp = components['db'];
-                BaseChyz.debug("First initial database component ", "db")
+                const comp = components.db;
+                BaseChyz.debug("First initial database component", "db");
                 try {
-                    BaseChyz.components["db"] = Utils.createObject(new comp.class, comp);
-                    BaseChyz.components["db"]?.init();
-                    delete components.db
+                    BaseChyz.components["db"] = Utils.createObject(new comp.class(), comp);
+                    await BaseChyz.components["db"]?.init();
+                    delete components.db;
                 } catch (e) {
-                    BaseChyz.error("Create Component Error", e)
+                    BaseChyz.error("Create Component Error", e);
                 }
             }
 
-            for (const componentsKey in components) {
-
-                let comp = components[componentsKey];
-                BaseChyz.debug("Create Component ", componentsKey)
+            for (const componentsKey of Object.keys(components)) {
+                const comp = components[componentsKey];
+                BaseChyz.debug("Create Component", componentsKey);
                 try {
-                    BaseChyz.components[componentsKey] = Utils.createObject(new comp.class, comp);
-                    BaseChyz.components[componentsKey]?.init();
+                    BaseChyz.components[componentsKey] = Utils.createObject(new comp.class(), comp);
+                    await BaseChyz.components[componentsKey]?.init();
                 } catch (e) {
-                    BaseChyz.error("Create Component Error", e)
+                    BaseChyz.error("Create Component Error", e);
                 }
-
             }
         }
 
-
-        let middlewares = Utils.findKeyValue(config, "middlewares")
+        const middlewares = Utils.findKeyValue(config, "middlewares");
         if (middlewares) {
-            for (const middlewareKey in middlewares) {
-                let middleware1 = middlewares[middlewareKey];
-                BaseChyz.debug("Create middlewares ", middlewareKey)
-                BaseChyz.middlewares[middlewareKey] = middleware1;
-                // BaseChyz.middlewares[middlewareKey] = Utils.createObject(new middleware1.class, middleware1);
+            for (const middlewareKey of Object.keys(middlewares)) {
+                const mw = middlewares[middlewareKey];
+                BaseChyz.debug("Create middlewares", middlewareKey);
+                BaseChyz.middlewares[middlewareKey] = mw;
             }
         }
 
         await this.init();
 
-        BaseChyz.EventEmitter.emit(CEvents.ON_INIT_AFTER, this, config)
+        BaseChyz.EventEmitter.emit(CEvents.ON_INIT_AFTER, this, config);
         return this;
     }
 
-
     public static trace(...args: any[]) {
-        BaseChyz.logs.fatal(...arguments)
+        BaseChyz.logs.fatal(...args);
     }
 
     public static debug(...args: any[]) {
-        BaseChyz.logs.debug(...args)
+        BaseChyz.logs.debug(...args);
     }
 
     public static info(...args: any[]) {
-        BaseChyz.logs.info(...args)
+        BaseChyz.logs.info(...args);
     }
 
     public static warn(...args: any[]) {
-        BaseChyz.logs.warn(...args)
+        BaseChyz.logs.warn(...args);
     }
 
     public static error(...args: any[]) {
-        BaseChyz.logs.error(...args)
+        BaseChyz.logs.error(...args);
     }
 
     public static fatal(...args: any[]) {
-        BaseChyz.logs.fatal(...args)
+        BaseChyz.logs.fatal(...args);
     }
-
 
     public static warning(...args: any[]) {
-        BaseChyz.logs.warn(...args)
+        BaseChyz.logs.warn(...args);
     }
 
-    public static t(text: string, params?: any) {
-        if (text == "") return;
-
-        // let lang = require("@root/locales/tr/translation.json");
-        let lang: any = {};
-        if (lang.hasOwnProperty(text)) {
+    public static t(text: string, params?: any): string {
+        if (!text) return "";
+        const lang: Record<string, string> = {};
+        if (Object.prototype.hasOwnProperty.call(lang, text)) {
             text = lang[text];
         }
-
-        return text.tokenReplace(params);
+        return typeof (text as any).tokenReplace === "function" && params
+            ? (text as any).tokenReplace(params)
+            : text;
     }
 
-
-    public errorLogger(error: any, req: any, res: any, next: any) { // for logging errors
-        BaseChyz.error(error)
-        next(error) // forward to next middleware
+    public errorLogger(error: any, _req: any, _res: any, next: any) {
+        BaseChyz.error(error);
+        next(error);
     }
 
-    public errorResponder(error: any, req: any, res: any, next: any) { // responding to client
-        if (error.type == 'redirect')
-            res.redirect('/error')
-        else if (error.type == 'time-out') // arbitrary condition check
-            res.status(408).json(error)
-        else
-            next(error) // forwarding exceptional case to fail-safe middleware
-    }
-
-
-    public errorHandler(err: any, req: any, res: any, next: any) {
-        if (res.headersSent) {
-            return next(err)
+    public errorResponder(error: any, _req: any, res: any, next: any) {
+        if (error?.type === "redirect") {
+            res.redirect("/error");
+        } else if (error?.type === "time-out") {
+            res.status(408).json(error);
+        } else {
+            next(error);
         }
-
-        res.status(500).json({error: err})
     }
 
-    public static getComponent(key: any) {
-        return BaseChyz.components[key] ?? null
+    public errorHandler(err: any, _req: any, res: any, next: any) {
+        if (BaseChyz.adapter.isHeadersSent(res)) {
+            return next(err);
+        }
+        if (err instanceof BaseError) {
+            return BaseChyz.adapter.sendJson(res, err.statusCode || 500, err.toJSON());
+        }
+        BaseChyz.adapter.sendJson(res, 500, {
+            success: false,
+            code: 500,
+            message: err?.message || String(err)
+        });
     }
 
-
-    public static getMiddlewares(key: any) {
-        return BaseChyz.middlewares[key] ?? null
+    public static getComponent(key: string) {
+        return BaseChyz.components[key] ?? null;
     }
 
-    /**
-     * load model
-     */
+    public static getMiddlewares(key: string) {
+        return BaseChyz.middlewares[key] ?? null;
+    }
+
     loadModels() {
-        let models: any = {}
-        let path = `${this._controllerpath}/../Models`;
-        if (fs.existsSync(path)) {
-            fs.readdirSync(path).forEach((file: string) => {
-                if (file !== "index.ts") {
-                    let model = require(`${path}/${file}`);
-                    // @ts-ignore
-                    let className = file.split(".")[0] + "Class";
-                    if (model[className])
-                        models[className.replace("Class", "")] = new model[className];
-                }
-            })
+        const models: Record<string, any> = {};
+        const modelsPath = path.resolve(this._controllerpath, "../Models");
 
-            /**
-             *
-             */
+        if (fs.existsSync(modelsPath)) {
+            if (!BaseChyz.getComponent("db")) {
+                BaseChyz.debug("Skipping Sequelize auto-model loading because no 'db' component is configured.");
+                return;
+            }
+            fs.readdirSync(modelsPath).forEach((file: string) => {
+                if (file !== "index.ts" && file !== "index.js" && !file.endsWith(".d.ts") && !file.endsWith(".map")) {
+                    const modelModule = require(path.join(modelsPath, file));
+                    const baseName = file.split(".")[0];
+                    const className = baseName + "Class";
+                    const TargetClass = modelModule[className] || modelModule[baseName];
+                    if (TargetClass) {
+                        models[baseName] = new TargetClass();
+                    }
+                }
+            });
+
             ModelManager._register(models);
 
-            for (const key of Object.keys(ModelManager)) {
-                if (key != "_register") {
+            for (const key of Object.keys(models)) {
+                if (typeof ModelManager[key]?.init === "function") {
                     ModelManager[key].init();
                 }
             }
-        }else{
-            BaseChyz.error("Model folder not found");
-        }
-    }
-
-
-    async beforeMiddleware(req: Request, res: Response, next: NextFunction, instance: CWebController, route: RouteDefinition) {
-        BaseChyz.debug(`${instance.id}/${route.path}->beforeMiddleware trigger`);
-        // http_request_body("Request body " + JSON.stringify(req.body))
-        // http_request_headers("Request header " + JSON.stringify(req.headers))
-        try {
-            await instance.beforeAction(route, req, res)
-            next();
-        } catch (e) {
-            BaseChyz.error(e)
-            if (e instanceof BaseError) {
-                res.status(e?.statusCode || 500)
-                res.json(e.toJSON())
-            } else {
-                res.json(e)
-            }
-
-        }
-
-    }
-
-    async responseHandler(req: Request, res: Response, next: NextFunction, instance: CWebController, route: RouteDefinition) {
-        BaseChyz.debug(`${instance.id}/${route.path}->responseHandler trigger`);
-        try {
-            // @ts-ignore
-            await instance[route.methodName](req, res, next);
-            next();
-        } catch (e) {
-            BaseChyz.error(e)
-            if (e instanceof BaseError) {
-                res.status(e?.statusCode || 500)
-                res.json(e.toJSON())
-            } else {
-                res.json(e)
-            }
-        }
-
-    }
-
-    async afterMiddleware(req: Request, res: Response, next: NextFunction, instance: CWebController, route: RouteDefinition) {
-        BaseChyz.debug(`${instance.id}/${route.path}->afterMiddleware trigger`);
-        try {
-            await instance.afterAction(route, req, res);
-        } catch (e) {
-            BaseChyz.error(e)
-            if (e instanceof BaseError) {
-                res.status(e?.statusCode || 500)
-                res.json(e.toJSON())
-            } else {
-                res.json(e)
-            }
-
+        } else {
+            BaseChyz.debug("Models folder not found at", modelsPath);
         }
     }
 
     /**
-     * load contoller
+     * Unified, adapter-agnostic controller action execution pipeline:
+     * 1. Prepare request-scoped WebUser context
+     * 2. Run CWebController.beforeAction (ActionFilters: AuthMethod -> AccessControl)
+     * 3. Execute controller action method
+     * 4. Run CWebController.afterAction
+     * 5. Auto-serialize return value if response was not already sent
      */
-    async loadController() {
-        // let articlesEndpoints: string[] = [];
-        for (const file of fs.readdirSync(`${this._controllerpath}/`)) {
-            // let controller = require(`${this._controllerpath}/${file}`);
-            let controller = (await import(`${this._controllerpath}/${file}`));
-            if (controller[file.replace(".ts", "")]) {
-                controller = controller[file.replace(".ts", "")]
-            } else if (controller.default) {
-                controller = controller.default;
-            } else {
-                throw new InvalidConfigException(BaseChyz.t(`Invalid Controller ${file}`))
+    public async executePipeline(
+        req: Request,
+        res: Response,
+        next: NextFunction,
+        instance: CWebController,
+        route: RouteDefinition
+    ): Promise<void> {
+        const normalizedActionId = (route.path === "/" || route.path === "")
+            ? instance.defaultAction
+            : route.path.replace(/^\/+/, "");
+
+        const routeContext: RouteDefinition = {
+            ...route,
+            id: normalizedActionId
+        };
+
+        // Ensure isolated request-scoped WebUser
+        const appUser = BaseChyz.getComponent("user");
+        if (appUser && typeof appUser.createRequestScopedUser === "function" && !(req as any).user) {
+            (req as any).user = appUser.createRequestScopedUser();
+        }
+
+        try {
+            BaseChyz.debug(`${instance.id}/${routeContext.id} -> beforeAction`);
+            const allowed = await instance.beforeAction(routeContext, req, res);
+            if (allowed === false || BaseChyz.adapter.isHeadersSent(res)) {
+                return;
             }
 
+            BaseChyz.debug(`${instance.id}/${routeContext.id} -> action (${routeContext.methodName})`);
+            const result = await (instance as any)[routeContext.methodName](req, res, next);
 
-            // This is our instantiated class
-            const instance: CWebController = new controller();
+            BaseChyz.debug(`${instance.id}/${routeContext.id} -> afterAction`);
+            await instance.afterAction(routeContext, req, res, result);
 
+            if (!BaseChyz.adapter.isHeadersSent(res) && result !== undefined && result !== res) {
+                BaseChyz.adapter.sendJson(res, 200, result);
+            }
+        } catch (e: any) {
+            this.handlePipelineError(e, res);
+        }
+    }
+
+    protected handlePipelineError(e: any, res: Response): void {
+        BaseChyz.error(e);
+        if (BaseChyz.adapter.isHeadersSent(res)) {
+            return;
+        }
+        if (e instanceof BaseError) {
+            BaseChyz.adapter.sendJson(res, e.statusCode || 500, e.toJSON());
+        } else {
+            BaseChyz.adapter.sendJson(res, 500, {
+                success: false,
+                code: 500,
+                message: e?.message || String(e)
+            });
+        }
+    }
+
+    // Legacy middleware wrappers retained for backward compatibility
+    async beforeMiddleware(req: Request, res: Response, next: NextFunction, instance: CWebController, route: RouteDefinition) {
+        try {
+            const allowed = await instance.beforeAction(route, req, res);
+            if (allowed !== false && !BaseChyz.adapter.isHeadersSent(res)) {
+                next();
+            }
+        } catch (e) {
+            this.handlePipelineError(e, res);
+        }
+    }
+
+    async responseHandler(req: Request, res: Response, next: NextFunction, instance: CWebController, route: RouteDefinition) {
+        try {
+            await (instance as any)[route.methodName](req, res, next);
+            next();
+        } catch (e) {
+            this.handlePipelineError(e, res);
+        }
+    }
+
+    async afterMiddleware(req: Request, res: Response, _next: NextFunction, instance: CWebController, route: RouteDefinition) {
+        try {
+            await instance.afterAction(route, req, res);
+        } catch (e) {
+            this.handlePipelineError(e, res);
+        }
+    }
+
+    async loadController() {
+        if (!fs.existsSync(this._controllerpath)) {
+            BaseChyz.warn(`Controller directory not found: ${this._controllerpath}`);
+            return;
+        }
+
+        const files = fs.readdirSync(this._controllerpath).filter(
+            (f) => (f.endsWith(".ts") || f.endsWith(".js")) && !f.endsWith(".d.ts") && !f.endsWith(".map")
+        );
+
+        for (const file of files) {
+            const fullFilePath = path.resolve(this._controllerpath, file);
+            let controllerModule = await import(fullFilePath);
+            const baseName = file.replace(/\.(ts|js)$/, "");
+
+            let ControllerClass = controllerModule[baseName] || controllerModule.default;
+            if (!ControllerClass) {
+                throw new InvalidConfigException(BaseChyz.t(`Invalid Controller ${file}`));
+            }
+
+            const instance: CWebController = new ControllerClass();
+            instance.init();
             BaseChyz.controllers.push(instance);
 
-            // The prefix saved to our controller (support multiple prefixes)
-            const prefixes: string[] = Reflect.getMetadata('prefixes', controller) || [Reflect.getMetadata('prefix', controller) || ''];
-            // Our `routes` array containing all our routes for this controller
-            const routes: Array<RouteDefinition> = Reflect.getMetadata('routes', controller);
-            BaseChyz.debug("Controller load ", controller.name, `(${prefixes.join(', ')})`)
+            const prefixes: string[] =
+                Reflect.getMetadata("prefixes", ControllerClass) ||
+                [Reflect.getMetadata("prefix", ControllerClass) || ""];
+            const routes: Array<RouteDefinition> = Reflect.getMetadata("routes", ControllerClass);
+
+            BaseChyz.debug("Controller load", ControllerClass.name, `(${prefixes.join(", ")})`);
 
             if (routes) {
                 for (const prefix of prefixes) {
-                    routes.forEach(route => {
-                        route.id = (route.path == "/" || route.path == "") ? instance.defaultAction : route.path;
-                        BaseChyz.debug("Controller route Path", prefix + (route.path.startsWith("/") ? route.path : `/${route.path}`))
-                        BaseChyz.propvider[route.requestMethod](prefix + (route.path.startsWith("/") ? route.path : `/${route.path}`),
-                            (req: Request, res: Response, next: NextFunction) => this.beforeMiddleware(req, res, next, instance, route),
-                            (req: Request, res: Response, next: NextFunction) => this.responseHandler(req, res, next, instance, route),
-                            (req: Request, res: Response, next: NextFunction) => this.afterMiddleware(req, res, next, instance, route),
+                    routes.forEach((route) => {
+                        route.id = (route.path === "/" || route.path === "")
+                            ? instance.defaultAction
+                            : route.path.replace(/^\/+/, "");
+
+                        const normalizedSubPath = route.path.startsWith("/") ? route.path : `/${route.path}`;
+                        const fullPath = `${prefix}${normalizedSubPath}`.replace(/\/+/g, "/") || "/";
+
+                        const routeMiddlewares =
+                            Reflect.getMetadata(ControllerDecoratorParams.Middleware, instance, route.methodName) ||
+                            Reflect.getMetadata(ControllerDecoratorParams.Middleware, ControllerClass.prototype, route.methodName) ||
+                            [];
+
+                        BaseChyz.debug(`Register Route [${route.requestMethod.toUpperCase()}]`, fullPath);
+
+                        BaseChyz.adapter.registerRoute(
+                            route.requestMethod,
+                            fullPath,
+                            (req: Request, res: Response, next: NextFunction) =>
+                                this.executePipeline(req, res, next, instance, route),
+                            routeMiddlewares
                         );
                     });
                 }
-                    // BaseChyz.propvider[route.requestMethod](prefix + (route.path.startsWith("/") ? route.path : `/${route.path}`),
-                    //     async (req: Request, res: Response, next: NextFunction) => {
-                    //         try {
-                    //             BaseChyz.debug(`Call Request id ${actionId}`)
-                    //             http_request_body("Request body " + JSON.stringify(req.body))
-                    //             http_request_headers("Request header " + JSON.stringify(req.headers))
-                    //             await instance.beforeAction(route, req, res);
-                    //             next()
-                    //         } catch (e: any) {
-                    //
-                    //             BaseChyz.error(e)
-                    //             if (e instanceof BaseError) {
-                    //                 res.status(e?.statusCode || 500)
-                    //                 res.json(e.toJSON())
-                    //             } else {
-                    //                 res.json(e)
-                    //             }
-                    //
-                    //             // / next(e)
-                    //         }
-                    //
-                    //     },
-                    //     async (req: Request, res: Response, next: NextFunction) => {
-                    //         try {
-                    //             // @ts-ignore
-                    //             BaseChyz.debug("Request ID ", req.reqId)
-                    //             // @ts-ignore
-                    //             await instance[route.methodName](req, res, next);
-                    //             instance.afterAction(route, req, res);
-                    //         } catch (e) {
-                    //             BaseChyz.error(e)
-                    //             if (e instanceof BaseError) {
-                    //                 res.status(e.statusCode || 500)
-                    //                 res.json(e.toJSON())
-                    //             } else {
-                    //                 res.json(e)
-                    //             }
-                    //         }
-                    //     })
             }
         }
     }
 
     public middleware() {
-
-        BaseChyz.propvider.use(bodyParser.json({limit: '1mb'}));
-        BaseChyz.propvider.use(bodyParser.urlencoded({limit: '1mb', extended: true})); // support encoded bodies
-        BaseChyz.propvider.use(methodOverride());
-        BaseChyz.propvider.use(cors());
-        //
-        // // CORS
-        // BaseChyz.express.use(function (req: any, res: Response, next: any) {
-        //     // @ts-ignore
-        //     req.reqId = Utils.uniqueId("chyzzzz_")
-        //     res.setHeader('Content-Type', 'application/json');
-        //     res.setHeader("Access-Control-Allow-Origin", "*");
-        //     res.setHeader("Access-Control-Allow-Credentials", "true");
-        //     res.setHeader("Access-Control-Allow-Methods", "GET,HEAD,OPTIONS,POST,PUT");
-        //     res.setHeader("Access-Control-Allow-Headers", "Access-Control-Allow-Origin,Access-Control-Allow-Headers, Origin,Accept, X-Requested-With, Content-Type, Access-Control-Request-Method, Access-Control-Request-Headers,Authorization");
-        //     next();
-        // });
-        //
-        // compress all responses
-        const shouldCompress = (req: Request, res: Response): boolean => {
-            // don't compress responses explicitly asking not
-            if (req.headers["x-no-compression"] || res.getHeader('Content-Type') === 'text/event-stream') {
-                return false;
-            }
-
-            // use compression filter function
-            return compression.filter(req, res);
-        };
-        BaseChyz.propvider.use(compression({filter: shouldCompress}))
-        //
-        // //static file path
         if (this.config.staticFilePath) {
-            BaseChyz.info('Static file path', this.config.staticFilePath)
-            BaseChyz.propvider.use(express.static(this.config.staticFilePath))
+            BaseChyz.info("Static file path", this.config.staticFilePath);
         }
 
+        BaseChyz.adapter.initMiddleware({
+            staticFilePath: this.config.staticFilePath,
+            middlewares: BaseChyz.middlewares
+        });
 
-        //Middlewares
-        for (const middleware1 of Object.keys(BaseChyz.middlewares)) {
-            if (BaseChyz.middlewares[middleware1]?.keycloak) {
-                let keycloak = BaseChyz.middlewares[middleware1].keycloak;
-                //@ts-ignore
-                BaseChyz.propvider.use(keycloak.middleware(BaseChyz.middlewares[middleware1].config));
-            } else {
-                BaseChyz.propvider.use(BaseChyz.middlewares[middleware1]);
-            }
-
-        }
-
-
-        BaseChyz.propvider.use(this.errorResponder)
-        BaseChyz.propvider.use(this.errorHandler)
-
-        BaseChyz.EventEmitter.emit(CEvents.ON_MIDDLEWARE, this)
+        BaseChyz.EventEmitter.emit(CEvents.ON_MIDDLEWARE, this);
     }
 
-    public Start() {
+    public Start(callback?: () => void) {
+        BaseChyz.info(`HTTP Server (${BaseChyz.adapter.name}) Starting...`);
+        BaseChyz.EventEmitter.emit(CEvents.ON_BEFORE_START, this);
 
-        BaseChyz.info("Express Server Starting")
-        BaseChyz.EventEmitter.emit(CEvents.ON_BEFORE_START, this)
-        if (this.config?.ssl) {
-            BaseChyz.httpServer = httpsCreate(this.config?.ssl, BaseChyz.propvider);
-            BaseChyz.httpServer.listen(this._port, () => {
-                BaseChyz.info("Express Server Start ")
-                BaseChyz.info(`Liten Port ${this._port}`)
-                BaseChyz.info(`https://localhost:${this._port}`)
-                BaseChyz.info(`https://${ip.address()}:${this._port}`)
-                BaseChyz.EventEmitter.emit(CEvents.ON_START, this)
-            })
-        } else {
-            BaseChyz.httpServer = httpCreate(BaseChyz.propvider);
-            BaseChyz.httpServer.listen(this._port, () => {
-                BaseChyz.info("Express Server Start ")
-                BaseChyz.info(`Liten Port ${this._port}`)
-                BaseChyz.info(`http://localhost:${this._port}`)
-                BaseChyz.info(`http://${ip.address()}:${this._port}`)
-                BaseChyz.EventEmitter.emit(CEvents.ON_START, this)
-            })
-        }
-
+        const protocol = this.config?.ssl ? "https" : "http";
+        BaseChyz.httpServer = BaseChyz.adapter.listen(this._port, this.config?.ssl, () => {
+            BaseChyz.info(`HTTP Server (${BaseChyz.adapter.name}) Started`);
+            BaseChyz.info(`Listen Port ${this._port}`);
+            BaseChyz.info(`${protocol}://localhost:${this._port}`);
+            BaseChyz.info(`${protocol}://${ip.address()}:${this._port}`);
+            BaseChyz.EventEmitter.emit(CEvents.ON_START, this);
+            if (callback) callback();
+        });
 
         return this;
+    }
+
+    public async Stop(): Promise<void> {
+        await BaseChyz.adapter.close();
     }
 }

@@ -1,0 +1,12 @@
+node_modules
+dist
+log
+Examples/log
+Examples/node_modules
+.git
+.gitignore
+.idea
+.DS_Store
+*.log
+.env
+.env.local

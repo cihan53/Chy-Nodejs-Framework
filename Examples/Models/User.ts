@@ -1,117 +1,137 @@
 /*
- * Copyright (c) 2021. Chy Bilgisayar Bilisim
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
  * Author: Cihan Ozturk
  * E-mail: cihan@chy.com.tr
  * Github:https://github.com/cihan53/
  */
 
-import {IdentityInterface} from "../../src/web/IdentityInterface";
-import {BaseChyz, Model} from "../../src/";
-import {DataTypes} from "../../src/base";
+import { IdentityInterface } from "../../src/web/IdentityInterface";
+import { BaseChyz } from "../../src";
 
 const JsonWebToken = require("jsonwebtoken");
 
-export class User  extends Model implements IdentityInterface {
-    [x: string]: any;
+export interface DemoUserRecord {
+    id: number;
+    name: string;
+    username: string;
+    password: string;
+    email: string;
+    authkey: string;
+    status: string;
+}
 
-
-    accessChecker: any = null;
-    _user: any;
-    _access: any = {}
-
-
-    public tableName() {
-        return 'users';
+export const DEMO_USERS: DemoUserRecord[] = [
+    {
+        id: 1,
+        name: "Sistem Yöneticisi",
+        username: "admin",
+        password: "password123",
+        email: "admin@chy.com.tr",
+        authkey: "chyz-secret-key-admin",
+        status: "active"
+    },
+    {
+        id: 2,
+        name: "Ali Yazar",
+        username: "ali",
+        password: "password123",
+        email: "ali@chy.com.tr",
+        authkey: "chyz-secret-key-ali",
+        status: "active"
+    },
+    {
+        id: 3,
+        name: "Veli Yazar",
+        username: "veli",
+        password: "password123",
+        email: "veli@chy.com.tr",
+        authkey: "chyz-secret-key-veli",
+        status: "active"
+    },
+    {
+        id: 4,
+        name: "Okuyucu Kullanıcı",
+        username: "reader",
+        password: "password123",
+        email: "reader@chy.com.tr",
+        authkey: "chyz-secret-key-reader",
+        status: "active"
     }
+];
 
-    public attributes() {
-        return {
-            // Model attributes are defined here
-            name: {
-                type: DataTypes.STRING,
-                allowNull: false
-            },
-            username: {
-                type: DataTypes.STRING,
-                allowNull: false
-            },
-            password: {
-                type: DataTypes.STRING,
-                allowNull: false
-            },
-            email: {
-                type: DataTypes.STRING,
-                allowNull: false
-            },
+export class User implements IdentityInterface {
+    public id!: number;
+    public name!: string;
+    public username!: string;
+    public email!: string;
+    public authkey!: string;
+    public status!: string;
 
-            authkey: {
-                type: DataTypes.STRING
-                // allowNull defaults to true
-            },
-            status: {
-                type: DataTypes.STRING
-                // allowNull defaults to true
-            }
+    constructor(record?: Partial<DemoUserRecord>) {
+        if (record) {
+            Object.assign(this, record);
         }
     }
 
-    /**
-     *
-     * @param id
-     */
-    findIdentity(id: number) {
-        throw new Error("Method not implemented.");
+    public static findByUsername(username: string): DemoUserRecord | null {
+        return DEMO_USERS.find(u => u.username === username) ?? null;
     }
 
-    /**
-     *
-     */
-    getId(): number {
-        throw new Error("Method not implemented.");
+    public static findById(id: number): DemoUserRecord | null {
+        return DEMO_USERS.find(u => u.id === Number(id)) ?? null;
     }
 
-    can(permissionName: string, params: any[], allowCaching: boolean): Promise<boolean | null> {
-        return Promise.resolve(null);
+    public static issueToken(user: DemoUserRecord, extraPayload: Record<string, any> = {}): string {
+        return JsonWebToken.sign(
+            {
+                user: user.id,
+                username: user.username,
+                ...extraPayload
+            },
+            user.authkey,
+            { expiresIn: "2h" }
+        );
     }
 
-
-    /**
-     *
-     */
-    getAuthKey(): string {
-        throw new Error("Method not implemented.");
+    public findIdentity(id: number): User | null {
+        const found = User.findById(id);
+        return found ? new User(found) : null;
     }
 
-    validateAuthKey(authKey: string): boolean {
-        throw new Error("Method not implemented.");
+    public getId(): number {
+        return this.id;
     }
 
+    public getAuthKey(): string {
+        return this.authkey;
+    }
 
-    async findIdentityByAccessToken(token: any, type: any) {
+    public validateAuthKey(authKey: string): boolean {
+        return this.authkey === authKey;
+    }
 
-        let decoded = JsonWebToken.decode(token, {complete: true})
-        if (!decoded.payload.user) {
+    public async can(permissionName: string, params: any = {}, allowCaching = true): Promise<boolean | null> {
+        const authManager = BaseChyz.getComponent("authManager");
+        if (!authManager) return false;
+        return authManager.checkAccess(this.id, permissionName, params);
+    }
+
+    public async findIdentityByAccessToken(token: any, _type: string): Promise<User | null> {
+        const decoded = JsonWebToken.decode(token, { complete: true });
+        if (!decoded?.payload?.user) {
             return null;
         }
 
-        let identity = await this.findOne({where: {id: parseInt(decoded.payload.user)}});
-        if (identity) {
-            BaseChyz.debug("Find Identity By AccessToken: User Found", decoded.payload)
+        const record = User.findById(Number(decoded.payload.user));
+        if (record) {
             try {
-                JsonWebToken.verify(token, identity.authkey);
-                BaseChyz.debug("Find Identity By AccessToken: User Verify Success")
-                return identity;
+                JsonWebToken.verify(token, record.authkey);
+                return new User(record);
             } catch (err: any) {
-                if (err.name == "TokenExpiredError")
-                    BaseChyz.debug("Find Identity By AccessToken: Token Expired")
-                else
-                    BaseChyz.debug("Find Identity By AccessToken: User Verify Failed")
+                BaseChyz.debug("FindIdentityByAccessToken verify failed:", err?.message);
                 return null;
             }
         }
-        BaseChyz.debug("Find Identity By AccessToken: User Verify Failed")
         return null;
     }
-
-
 }

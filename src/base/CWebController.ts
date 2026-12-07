@@ -1,90 +1,85 @@
 /*
- * Copyright (c) 2021. Chy Bilgisayar Bilisim
+ * Copyright (c) 2021-2026. Chy Bilgisayar Bilisim
  * Author: Cihan Ozturk
  * E-mail: cihan@chy.com.tr
  * Github:https://github.com/cihan53/
  */
 
-import {Component} from "./Component";
-import {RouteDefinition} from "../model/RouteDefinition";
-import {Request, Response} from "express";
+import { Component } from "./Component";
+import { RouteDefinition } from "../model/RouteDefinition";
+import { Request, Response } from "express";
 import BaseChyz from "../BaseChyz";
-import {CEvents} from "./CEvents";
+import { CEvents } from "./CEvents";
 
 export class CWebController extends Component {
-
 
     /**
      * @var string the ID of this controller.
      */
     public id: string;
-    public defaultAction = 'index';
+    public defaultAction = "index";
 
-    constructor(config: any) {
+    constructor(_config?: any) {
         super();
-        this.id = this.constructor.name.replace("Controller", "").toLowerCase();
+        this.id = this.constructor.name.replace(/Controller$/i, "").toLowerCase();
     }
 
     public init() {
         super.init();
     }
 
-
     /**
      * This method is invoked right before an action is executed.
-     * @param $action
+     * Returns false if the action should not be executed.
      */
-    public async beforeAction(route: RouteDefinition, req: Request, res: Response) {
-
-        if (route.id == "" || route.id == "/")
-            this.id = this.defaultAction
-
-        this.ensureBehaviors()
-        for (const name of Object.keys(this.getBehaviors)) {
-            await this.getBehaviors[name].beforeFilter(route, req, res);
+    public async beforeAction(route: RouteDefinition, req: Request, res: Response): Promise<boolean> {
+        if (!route.id || route.id === "" || route.id === "/") {
+            route.id = this.defaultAction;
         }
 
+        (route as any).controller = this;
 
-        BaseChyz.EventEmitter.emit(CEvents.ON_BEFORE_ACTION, this, req, res)
+        this.ensureBehaviors();
+        for (const name of Object.keys(this.getBehaviors)) {
+            const filterResult = await this.getBehaviors[name].beforeFilter(route, req, res);
+            if (filterResult === false) {
+                return false;
+            }
+        }
+
+        BaseChyz.EventEmitter.emit(CEvents.ON_BEFORE_ACTION, this, req, res);
+        return true;
     }
 
     /**
      * This method is invoked right after an action is executed.
-     * @param action
      */
-    public afterAction(action: any, req: Request, res: Response) {
-
-        BaseChyz.EventEmitter.emit(CEvents.ON_AFTER_ACTION, this, req, res)
+    public async afterAction(action: any, req: Request, res: Response, result?: any): Promise<any> {
+        BaseChyz.EventEmitter.emit(CEvents.ON_AFTER_ACTION, this, req, res, result);
+        return result;
     }
 
     /**
-     *
-
-     Checks the privilege of the current user.
-
-     This method should be overridden to check whether the current user has the privilege to run the specified action against the specified data model. If the user does not have access, a yii\web\ForbiddenHttpException should be thrown.
-
+     * Checks the privilege of the current user.
+     * Should be overridden to check whether the current user has the privilege
+     * to run the specified action against the specified data model.
      */
-    public checkAccess(action: any, model = null, params: any = []) {
-
+    public async checkAccess(action: any, model: any = null, params: any = {}): Promise<void> {
     }
 
     /**
      * Send data formatted as JSON.
-
-     This method is a shortcut for sending data formatted as JSON. It will return the response application component after configuring the format and setting the data that should be formatted. A common usage will b
      */
-    asJson(data: any) {
-
+    public asJson(res: Response, data: any, statusCode = 200) {
+        BaseChyz.adapter.sendJson(res, statusCode, data);
+        return res;
     }
 
     /**
      * Send data formatted as XML.
-
-     This method is a shortcut for sending data formatted as XML. It will return the response application component after configuring the format and setting the data that should be formatted. A common usage will be:
      */
-    asXml(data: any) {
-
+    public asXml(res: Response, xmlContent: string, statusCode = 200) {
+        BaseChyz.adapter.send(res, statusCode, xmlContent, "application/xml");
+        return res;
     }
-
 }

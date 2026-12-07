@@ -34,13 +34,16 @@ export interface Relation {
     type: "hasOne" | "hasMany" | "belongsToMany" | "belongsTo",
     allowNull?: boolean,
     sourceKey?: string,
+    targetKey?: string,
     model: SModel,
     foreignKey: string,
+    otherKey?: string,
     name?: string,
     through?: any,
     as?: string,
     on?: any,
-    scope?: any
+    scope?: any,
+    constraints?: boolean
 }
 
 /**
@@ -103,6 +106,7 @@ export class Model extends Component {
     private readonly _tableName: string;
     private _model: any;
     private _attributes: any = {};
+    private _bulkAttributes: Array<Record<string, any>> = [];
     private _errors: any = {}
 
 
@@ -132,28 +136,21 @@ export class Model extends Component {
         //     }
         // };
 
-        this._provider.query = function (sql: string | { query: string; values: unknown[] }, options?: QueryOptions | QueryOptionsWithType<QueryTypes.RAW> | undefined,) {
-            return Sequelize.prototype.query.apply(this, [sql, options]).catch((err ) => {
-
-
-                if( process.env.NODE_ENV=="development" || process.env.NODE_ENV=="dev"){
-                    // e.stack = e.original;
-                    if( err instanceof  DatabaseError){
-                        // @ts-ignore
-                        delete err.parent;
-                        // @ts-ignore
-                        delete err.original;
+        if (this._provider && !(this._provider as any).__chyzQueryWrapped) {
+            (this._provider as any).__chyzQueryWrapped = true;
+            this._provider.query = function (sql: string | { query: string; values: unknown[] }, options?: QueryOptions | QueryOptionsWithType<QueryTypes.RAW> | undefined,) {
+                return Sequelize.prototype.query.apply(this, [sql, options]).catch((err ) => {
+                    if( process.env.NODE_ENV=="development" || process.env.NODE_ENV=="dev"){
+                        if( err instanceof  DatabaseError){
+                            // @ts-ignore
+                            delete err.parent;
+                            // @ts-ignore
+                            delete err.original;
+                        }
                     }
-                }
-                throw new DataErrorDbException(err);
-            })
-            // try {
-            //       let r =
-            //       console.log(r)
-            // } catch (err: any) {
-            //     console.log(err)
-            //     throw new DatabaseError(err);
-            // }
+                    throw new DataErrorDbException(err);
+                });
+            };
         }
 
         if (!Utils.isEmpty(this.attributes())) {
@@ -161,7 +158,7 @@ export class Model extends Component {
                 tableName: this.tableName(),
                 timestamps: false,
                 createdAt: false,
-                updateAt: false
+                updatedAt: false
             });
 
         } else {
@@ -214,30 +211,16 @@ export class Model extends Component {
          */
         BaseChyz.debug("Relation init....", this.constructor.name)
         for (const relation of this.relations()) {
-            let m = relation.model;
+            const { model: m, type, ...options } = relation;
 
-            if (relation.type == "hasOne") {
-                // @ts-ignore
-                delete relation.model;
-                this.model().hasOne(m, relation);
-            }
-            //
-            if (relation.type == "hasMany") {
-                // @ts-ignore
-                delete relation.model;
-                this.model().hasMany(m, relation);
-            }
-
-            if (relation.type == "belongsTo") {
-                // @ts-ignore
-                delete relation.model;
-                this.model().belongsTo(m, relation);
-            }
-
-            if (relation.type == "belongsToMany") {
-                // @ts-ignore
-                delete relation.model;
-                this.model().belongsToMany(m, relation);
+            if (type == "hasOne") {
+                this.model().hasOne(m, options);
+            } else if (type == "hasMany") {
+                this.model().hasMany(m, options);
+            } else if (type == "belongsTo") {
+                this.model().belongsTo(m, options);
+            } else if (type == "belongsToMany") {
+                this.model().belongsToMany(m, options);
             }
         }
 
@@ -273,8 +256,9 @@ export class Model extends Component {
     public async save(params = {}, options = {}) {
 
         this.errors = {};
-        // now instantiate an object
-        let p = Object.assign(params, this._attributes)
+        // Merge loaded attributes with explicit params without mutating caller's object
+        let p = Object.assign({}, this._attributes, params);
+        this._attributes = {};
         let result: any;
         try {
             result = await this.model().create(p, options)
@@ -306,13 +290,23 @@ export class Model extends Component {
 
     }
 
-    public async bulkCreate(params = {}, options = {}) {
+    public async bulkCreate(params?: any, options = {}) {
         this.errors = {};
-        // now instantiate an object
-        let p = Object.assign(params, this._attributes)
+        let records: any[];
+        if (Array.isArray(params)) {
+            records = params;
+        } else if (this._bulkAttributes.length > 0) {
+            records = this._bulkAttributes;
+        } else if (params && Object.keys(params).length > 0) {
+            records = [Object.assign({}, this._attributes, params)];
+        } else {
+            records = Object.keys(this._attributes).length > 0 ? [Object.assign({}, this._attributes)] : [];
+        }
+        this._attributes = {};
+        this._bulkAttributes = [];
         let result: any;
         try {
-            result = await this.model().bulkCreate(p, options)
+            result = await this.model().bulkCreate(records, options)
         } catch (e: any) {
             BaseChyz.debug(`Model[${this.constructor.name}].bulkCreate`, e)
             if (e instanceof ValidationError) {
@@ -323,16 +317,6 @@ export class Model extends Component {
                 })
 
                 return false;
-            } else if (e instanceof DatabaseError) {
-
-            } else if (e instanceof TimeoutError) {
-
-            } else if (e instanceof UniqueConstraintError) {
-
-            } else if (e instanceof ForeignKeyConstraintError) {
-
-            } else if (e instanceof ExclusionConstraintError) {
-
             }
             throw new Exception(e.message, this.errors, e.code);
         }
@@ -341,16 +325,36 @@ export class Model extends Component {
 
     }
 
-    public update(params = {}, options = {}) {
+    public async update(params = {}, options = {}) {
         this.errors = {};
-        let p = Object.assign(params, this._attributes)
-        return this.model().update(p, options)
+        let p = Object.assign({}, this._attributes, params);
+        this._attributes = {};
+        try {
+            return await this.model().update(p, options);
+        } catch (e: any) {
+            BaseChyz.debug(`Model[${this.constructor.name}].update`, e);
+            if (e instanceof ValidationError) {
+                e.errors.forEach(({ message, path }) => {
+                    // @ts-ignore
+                    this._errors[path] = message;
+                });
+                return false;
+            }
+            throw new Exception(e.message, this.errors, e.code);
+        }
+    }
+
+    public async upsert(params = {}, options = {}) {
+        this.errors = {};
+        const p = Object.assign({}, this._attributes, params);
+        this._attributes = {};
+        return await this.model().upsert(p, options);
     }
 
     public delete(params = {}, options = {}) {
         this.errors = {};
-        let p = Object.assign(params, this._attributes)
-        return this.model().destroy(p, options)
+        const destroyOptions = Object.assign({}, params, options);
+        return this.model().destroy(destroyOptions)
     }
 
     /**
@@ -519,7 +523,7 @@ export class Model extends Component {
      */
     public async rawQuery(query: string, options: any = {type: QueryTypes.SELECT, nest: true}) {
         this.errors = {};
-        return await this.model().query(query, options);
+        return await this._provider.query(query, options);
     }
 
 
@@ -527,8 +531,16 @@ export class Model extends Component {
      *
      * @param args
      */
+    public findByPk(...args: any[]) {
+        return this._model.findByPk(...args);
+    }
+
+    public findOrCreate(...args: any[]) {
+        return this._model.findOrCreate(...args);
+    }
+
     public findOne(...args: any[]) {
-        return this._model.findOne(...arguments)
+        return this._model.findOne(...args)
     }
 
     /**
@@ -536,7 +548,7 @@ export class Model extends Component {
      * @param args
      */
     public findAll(...args: any[]) {
-        return this._model.findAll(...arguments)
+        return this._model.findAll(...args)
     }
 
     /**
@@ -544,7 +556,40 @@ export class Model extends Component {
      * @param args
      */
     public findAndCountAll(...args: any[]) {
-        return this._model.findAndCountAll(...arguments)
+        return this._model.findAndCountAll(...args)
+    }
+
+    public count(...args: any[]) {
+        return this._model.count(...args);
+    }
+
+    public async exists(where: Record<string, any> = {}, options: Record<string, any> = {}): Promise<boolean> {
+        const total = await this._model.count({ where, ...options });
+        return total > 0;
+    }
+
+    public sum(field: string, options: Record<string, any> = {}) {
+        return this._model.sum(field, options);
+    }
+
+    public min(field: string, options: Record<string, any> = {}) {
+        return this._model.min(field, options);
+    }
+
+    public max(field: string, options: Record<string, any> = {}) {
+        return this._model.max(field, options);
+    }
+
+    public increment(fields: string | string[] | Record<string, number>, options: Record<string, any> = {}) {
+        return this._model.increment(fields, options);
+    }
+
+    public decrement(fields: string | string[] | Record<string, number>, options: Record<string, any> = {}) {
+        return this._model.decrement(fields, options);
+    }
+
+    public transaction() {
+        return this.getDbConnection()?.transaction();
     }
 
 
@@ -569,16 +614,36 @@ export class Model extends Component {
         return false;
     }
 
-    public bulkLoad(data: any, formName: any = null) {
-        let scope = formName === null ? this.formName() : formName;
-        if (scope === '' && !Utils.isEmpty(data)) {
-            this.setAttribute(data);
-            return true;
-        } else if (data[scope]) {
-            this.setAttribute(data[scope]);
-            return true;
+    public bulkLoad(data: any, formName: any = null): boolean {
+        const scope = formName === null ? this.formName() : formName;
+        let source: any[] | null = null;
+
+        if (Array.isArray(data)) {
+            source = data;
+        } else if (scope === "" && Array.isArray(data?.items)) {
+            source = data.items;
+        } else if (scope && Array.isArray(data?.[scope])) {
+            source = data[scope];
         }
-        return false;
+
+        if (!source || source.length === 0) {
+            return false;
+        }
+
+        const allowedKeys = Object.keys(this.attributes());
+        this._bulkAttributes = source
+            .filter((row) => row && typeof row === "object")
+            .map((row) => {
+                const filtered: Record<string, any> = {};
+                for (const key of Object.keys(row)) {
+                    if (allowedKeys.includes(key)) {
+                        filtered[key] = row[key];
+                    }
+                }
+                return filtered;
+            });
+
+        return this._bulkAttributes.length > 0;
     }
 
     public setAttribute(values: any, safeOnly = true) {
