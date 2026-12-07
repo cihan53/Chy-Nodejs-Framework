@@ -5,12 +5,13 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-3178C6.svg?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D18.0.0-339933.svg?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
 
-**Chyz** is an enterprise-grade, modular, decorator-driven Node.js & TypeScript microservice framework inspired by the battle-tested architecture of the **Yii2 PHP Framework**. It combines the agility of Express with strong object-oriented principles, declarative routing decorators, Active-Record-style Sequelize models, hierarchical Role-Based Access Control (RBAC), and pluggable authentication behaviors.
+**Chyz (v3.0)** is an enterprise-grade, modular, decorator-driven Node.js & TypeScript microservice framework inspired by **Yii2 / Yii3** architecture. Built as a framework-agnostic upper layer over an **`IHttpAdapter`** contract (`ExpressAdapter` by default, `FastifyAdapter` optional), Chyz combines declarative routing decorators, an extended Active-Record Sequelize `Model` wrapper, full hierarchical RBAC with business rules (`BaseRule` / `RuleInterface`), request-scoped `WebUser` isolation, and pluggable authentication behaviors.
 
 ---
 
 ## 📑 Table of Contents
 
+- [What's New in v3.0](#-whats-new-in-v30)
 - [Key Features](#-key-features)
 - [Architecture Overview](#-architecture-overview)
 - [Installation](#-installation)
@@ -37,22 +38,85 @@
 
 ---
 
+## ✨ What's New in v3.0
+
+1. **HTTP Server Adapter Layer (`IHttpAdapter`)**:
+   - Decouples controllers, filters, and RBAC from Express via `ExpressAdapter` (default) and `FastifyAdapter` (lazy-loaded, optional `fastify` peer dependency with Express-compatible `reply` shims).
+   - Switch engines in `Chyz.app({ adapter: new FastifyAdapter() })` without rewriting controllers.
+   - Added `@patch(path)` decorator and wired `@Middleware(...)` handlers directly into the unified `executePipeline`.
+2. **Full Yii2/Yii3 RBAC & Business Rules (`src/rbac`)**:
+   - Added `RuleInterface` and `BaseRule` (`execute(userId, item, params)`) for dynamic ownership/business rules (e.g. `AuthorRule`).
+   - Added full `ManagerInterface` CRUD & graph methods to `AuthManager`: `createRole`, `createPermission`, `add`, `addRole`, `addPermission`, `update`, `remove`, `addRule`, `getRule`, `getRules`, `removeRule`, `addChild`, `removeChild`, `removeChildren`, `hasChild`, `getChildren`, `canAddChild`, `detectLoop` (cycle & Permission->Role guard), `assign`, `revoke`, `revokeAll`, `removeAll*`, and automatic cache invalidation.
+   - Supports `storage: 'auto' | 'db' | 'memory'` (`db` auto-registers `AuthItem`, `AuthItemChild`, `AuthAssignment` Sequelize models).
+3. **Request-Scoped Security & Extended `AccessRule` / `Model`**:
+   - Request-scoped `WebUser.createRequestScopedUser()` prevents concurrent identity overwrites.
+   - Enabled `verbs`, `ips`, `controllers`, `matchCallback`, `denyCallback`, and fixed closure `roleParams` evaluation in `AccessRule` / `AccessControl`.
+   - Extended `Model` wrapper with `findByPk`, `findOrCreate`, `upsert`, `count`, `exists`, `sum`, `min`, `max`, `increment`, `decrement`, `transaction`, fixed `bulkLoad` / `bulkCreate` / `rawQuery`, and `otherKey` / `targetKey` / `constraints` in `relations()`.
+4. **Docker + PostgreSQL 16 & Postman Demo (`Examples/`)**:
+   - Complete runnable demo with `docker-compose.yml`, `Dockerfile`, `PostController`, `ProductController`, `RelationTestController` (`1:1`, `1:N`, `N:1`, `N:N`, `1:1:N`, `1:N:N`, `N:1:N`, 3-table pivot, custom SQL, transaction rollback), `Examples/verify-demo.ts`, and `Examples/postman/Chyz-Framework-Demo.postman_collection.json`.
+
+### Quick v3.0 Examples
+
+#### Switching HTTP Adapter (Express vs. Fastify)
+```typescript
+import Chyz, { ExpressAdapter, FastifyAdapter } from 'chyz';
+
+// Default (Express)
+await Chyz.app({ adapter: new ExpressAdapter(), controllerpath: __dirname + '/Controllers' });
+
+// Fastify (requires `npm install fastify`)
+await Chyz.app({ adapter: new FastifyAdapter(), controllerpath: __dirname + '/Controllers' });
+```
+
+#### RBAC Business Rule (`BaseRule`) & Hierarchy Management
+```typescript
+import { AuthManager, BaseRule, RbacItem } from 'chyz';
+
+export class AuthorRule extends BaseRule {
+  public name = 'isAuthor';
+  public execute(userId: string | number, _item: RbacItem, params: any = {}): boolean {
+    return String(params.post?.authorId ?? params.authorId) === String(userId);
+  }
+}
+
+const auth = new AuthManager();
+await auth.addRule(new AuthorRule());
+const updatePost = await auth.addPermission('updatePost');
+const updateOwnPost = await auth.addPermission('updateOwnPost', 'Own posts only', 'isAuthor');
+await auth.addChild(updateOwnPost, updatePost);
+const author = await auth.addRole('author');
+await auth.addChild(author, updateOwnPost);
+await auth.assign(author, 2);
+```
+
+#### Docker & Postman Verification
+```bash
+# Run full automated suite (RBAC + Model CRUD/Bulk + 1:1/1:N/N:1/N:N/3-Table Pivot + Custom SQL + Rollback) on PostgreSQL 16
+docker compose --profile test run --rm chyz-test
+
+# Start live API on http://localhost:3001 + PostgreSQL 16
+docker compose up -d postgres chyz-demo
+```
+
+---
+
 ## 🚀 Key Features
 
+- **Framework-Agnostic HTTP Adapter (`IHttpAdapter`)**: Run on `ExpressAdapter` (default) or `FastifyAdapter` with zero controller changes.
 - **Component-Based Architecture**: Modular configuration matching Yii2's service locator pattern (`BaseChyz.getComponent(...)`).
-- **Declarative Decorator Routing**: Intuitive HTTP routing with `@controller`, `@get`, `@post`, `@put`, `@delete`, and `@Middleware`.
+- **Declarative Decorator Routing**: Intuitive HTTP routing with `@controller`, `@get`, `@post`, `@put`, `@patch`, `@delete`, and `@Middleware`.
 - **Multiple Prefix Support**: Seamlessly bind a single controller to multiple API prefixes/versions simultaneously (e.g., `/api/subaccount` and `/api/v4/subaccount`).
-- **Action Filters & Behaviors**: Clean request interception with `beforeAction`, `afterAction`, `AccessControl`, and authenticators.
+- **Action Filters & Behaviors**: Clean request interception with `beforeAction`, `afterAction`, `AccessControl` (`verbs`, `ips`, `roleParams`, `matchCallback`), and authenticators.
 - **Built-in Authentication Strategies**:
   - `JwtHttpBearerAuth`: Token-based JWT Bearer authentication.
   - `KeyCloakHttpBearerAuth`: Enterprise OpenID Connect / Keycloak integration.
   - `HttpBearerAuth`: Generic bearer token authentication.
   - `HttpBasicAuth`: Standard HTTP Basic authentication.
   - `HttpHeaderAuth`: API key / custom header authentication.
-- **Active Record ORM Layer**: Powerful `Model` base class wrapping Sequelize, supporting schema definitions, relations (`hasOne`, `hasMany`, `belongsTo`, `belongsToMany`), hooks, and validation.
+- **Extended Active Record ORM Layer**: `Model` wrapper over Sequelize supporting `save`, `bulkLoad`, `bulkCreate`, `update`, `upsert`, `delete`, `findByPk`, `findOrCreate`, `findOne`, `findAll`, `findAndCountAll`, `count`, `exists`, `sum`, `min`, `max`, `increment`, `decrement`, `rawQuery`, `transaction`, and `relations()` (`hasOne`, `hasMany`, `belongsTo`, `belongsToMany`).
 - **Auto-Discovery via `ModelManager`**: Automatically scans and registers models into a global, type-accessible registry.
-- **Hierarchical RBAC Engine**: Database-backed Role-Based Access Control with roles, permissions, child relationships, and dynamic business rule checks.
-- **Safe Data Loading (`load()`)**: Mass-assignment protection and form scoping inspired by Yii2.
+- **Full Hierarchical RBAC Engine**: Yii2/Yii3-compatible Role-Based Access Control (`db` and `memory` modes) with roles, permissions, `BaseRule` business rules, `detectLoop` cycle protection, and cache invalidation.
+- **Safe Data Loading (`load()` / `bulkLoad()`)**: Mass-assignment protection and form scoping inspired by Yii2.
 - **Unified Event Dispatcher (`CEvents`)**: Subscribe to framework lifecycle stages (`ON_INIT_BEFORE`, `ON_BEFORE_ACTION`, `ON_START`, etc.).
 - **Enterprise Diagnostics**: Multi-appender logging powered by `log4js`.
 - **Production-Ready Middlewares**: Integrated Gzip compression, CORS, Body-Parser (JSON & URL-encoded), Method-Override, and SSL/HTTPS support.
@@ -67,7 +131,7 @@
                       └──────────────────┬───────────────────┘
                                          ▼
                       ┌──────────────────────────────────────┐
-                      │    Express Engine & Global Middlewares│
+                      │  IHttpAdapter (Express / Fastify)    │
                       │   (CORS, Compression, BodyParser)    │
                       └──────────────────┬───────────────────┘
                                          ▼
@@ -734,22 +798,25 @@ throw new ValidationHttpException({ email: ['Email format is invalid'] });
 | `@get(path: string)` | Method | Binds HTTP `GET` route to the controller method. |
 | `@post(path: string)` | Method | Binds HTTP `POST` route to the controller method. |
 | `@put(path: string)` | Method | Binds HTTP `PUT` route to the controller method. |
-| `@delete(path: string)` | Method | Binds HTTP `DELETE` route to the controller method. |
-| `@Middleware(handlers[])` | Method | Attaches Express `RequestHandler` middleware directly to the route. |
+| `@patch(path: string)` | Method | Binds HTTP `PATCH` route to the controller method. |
+| `@delete(path: string)` / `@del` | Method | Binds HTTP `DELETE` route to the controller method. |
+| `@Middleware(handlers[])` | Method | Attaches adapter-compatible middleware directly to the route. |
 
 ### Core Classes
 
 | Class | Purpose |
 | :--- | :--- |
-| `BaseChyz` | Main application instance, component registry, logging facade, and lifecycle manager. |
+| `BaseChyz` | Main application instance, adapter host, component registry, logging facade, and lifecycle manager. |
+| `ExpressAdapter` / `FastifyAdapter` | Pluggable `IHttpAdapter` implementations decoupling Chyz from the underlying HTTP server engine. |
 | `CWebController` | Base class for web controllers offering `beforeAction`, `afterAction`, and `behaviors()`. |
-| `Model` | Active Record abstraction wrapping Sequelize models, relations, transactions, and data loading. |
+| `Model` | Active Record abstraction wrapping Sequelize models, aggregates, bulk operations, relations, transactions, and data loading. |
 | `ModelManager` | Global registry containing auto-discovered Active Record models. |
 | `Component` | Base object for lifecycle-managed components (`init()` hook). |
 | `DbConnection` | Sequelize database manager component supporting connection pooling and transactions. |
-| `WebUser` | Identity context representing the currently authenticated user in request scope. |
-| `AuthManager` | RBAC service providing role/permission hierarchy evaluation. |
-| `AccessControl` | Action filter behavior enforcing RBAC and role match rules per route. |
+| `WebUser` | Request-scoped identity context representing the currently authenticated user. |
+| `AuthManager` | Full Yii-compatible RBAC manager (`db` & `memory`) with role/permission CRUD, loop detection, and `BaseRule` evaluation. |
+| `BaseRule` / `RuleInterface` | Dynamic RBAC business rule contract (`execute(userId, item, params)`). |
+| `AccessControl` | Action filter behavior enforcing RBAC, HTTP verbs, IPs, `roleParams`, and custom match rules per route. |
 | `JwtHttpBearerAuth` | Bearer token authentication filter decoding and validating JWT tokens. |
 
 ---

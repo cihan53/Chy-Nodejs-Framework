@@ -1,6 +1,6 @@
 {
   "name": "chyz",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Nodejs Micro service Framework",
   "main": "index.js",
   "types": "index.d.ts",
